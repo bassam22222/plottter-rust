@@ -20,8 +20,11 @@ Each row in the layer list represents one layer:
 | **Opacity slider** | Drag to set layer opacity from 0–100%; affects canvas preview |
 | **Opacity label** | Shows current opacity percentage next to the slider |
 
-Layers are ordered top-to-bottom in the panel. The top layer is drawn last (on top) in the
-preview; the bottom layer is drawn first (behind everything else).
+Layers are ordered top-to-bottom in the panel, and that is also the order they are drawn: the
+top layer is drawn first — on the canvas and on paper — and each layer below it goes down on top
+of the ones above it in the list. So the bottom layer of the list is plotted last, over everything
+else. (With Ink Preview on, colours multiply, so on screen the order doesn't change the look; on
+paper the later ink lies on top.)
 
 ### Opacity
 
