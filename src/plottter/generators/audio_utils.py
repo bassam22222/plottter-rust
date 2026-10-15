@@ -731,3 +731,40 @@ def _slice_samples(
 
     # Materialise the mmap slice
     return sliced.copy()
+
+
+def fit_ridgeline_to_canvas(
+    polylines: list[list[tuple[float, float]]],
+    canvas,
+    padding_mm: float = 5.0,
+) -> list[list[tuple[float, float]]]:
+    """Flip a raw y-up ridgeline to canvas y-down and fit it in the drawing area.
+
+    ``ridgeline_hlr`` / ``ridgeline_no_hlr`` work in raw coordinates with row 0
+    at y = 0 and peaks pointing to +y.  This flips the result so the front row
+    lands at the bottom of the page with peaks pointing up (the Unknown
+    Pleasures look), then scales uniformly and centres it within the drawing
+    area minus *padding_mm*.  Returns ``[]`` for degenerate input.
+    """
+    if not polylines:
+        return []
+    all_y = [pt[1] for pl in polylines for pt in pl]
+    max_y_raw = max(all_y)
+    flipped = [[(x, max_y_raw - y) for x, y in pl] for pl in polylines]
+
+    left, top, right, bottom = canvas.drawing_area()
+    avail_w = (right - left) - 2 * padding_mm
+    avail_h = (bottom - top) - 2 * padding_mm
+    all_pts = [pt for pl in flipped for pt in pl]
+    xs = [p[0] for p in all_pts]
+    ys = [p[1] for p in all_pts]
+    min_x, max_x = min(xs), max(xs)
+    min_y, max_y = min(ys), max(ys)
+    bbox_w = max_x - min_x
+    bbox_h = max_y - min_y
+    if bbox_w <= 0 or bbox_h <= 0:
+        return []
+    scale = min(avail_w / bbox_w, avail_h / bbox_h)
+    offset_x = left + padding_mm + (avail_w - bbox_w * scale) / 2.0 - min_x * scale
+    offset_y = top + padding_mm + (avail_h - bbox_h * scale) / 2.0 - min_y * scale
+    return [[(x * scale + offset_x, y * scale + offset_y) for x, y in pl] for pl in flipped]

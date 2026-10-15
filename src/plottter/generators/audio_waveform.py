@@ -17,6 +17,7 @@ from plottter.generators.audio_utils import (
     extract_contours,
     find_interesting_segment,
     load_audio,
+    fit_ridgeline_to_canvas,
     ridgeline_hlr,
     ridgeline_no_hlr,
     split_frequency_bands,
@@ -491,45 +492,12 @@ class AudioWaveformGenerator(Generator):
         if not polylines:
             return []
 
-        # Flip y-axis so row 0 (front) appears at the bottom of the canvas
-        # with peaks pointing upward — matching the Unknown Pleasures look.
-        # The HLR was computed correctly in raw y-up coords; this flip
-        # converts to canvas y-down while preserving occlusion relationships.
-        all_y_vals = [pt[1] for pl in polylines for pt in pl]
-        max_y_raw = max(all_y_vals)
-        polylines = [[(x, max_y_raw - y) for x, y in pl] for pl in polylines]
-
-        # Scale and center output on canvas with 5mm padding
-        padding = 5.0
-        avail_w = draw_width - 2 * padding
-        avail_h = draw_height - 2 * padding
-
-        # Compute bounding box of all polylines
-        all_pts = [pt for pl in polylines for pt in pl]
-        xs = [p[0] for p in all_pts]
-        ys = [p[1] for p in all_pts]
-        min_x, max_x = min(xs), max(xs)
-        min_y, max_y = min(ys), max(ys)
-
-        bbox_w = max_x - min_x
-        bbox_h = max_y - min_y
-
-        if bbox_w <= 0 or bbox_h <= 0:
+        # Flip to canvas y-down (front row at the bottom, peaks up) and fit
+        # within the drawing area with 5 mm padding — shared with the Noise
+        # Ridgeline generator.
+        scaled_polylines = fit_ridgeline_to_canvas(polylines, canvas, padding_mm=5.0)
+        if not scaled_polylines:
             return []
-
-        # Uniform scale to fit within available area
-        scale = min(avail_w / bbox_w, avail_h / bbox_h)
-
-        # Center within drawing area
-        scaled_w = bbox_w * scale
-        scaled_h = bbox_h * scale
-        offset_x = left + padding + (avail_w - scaled_w) / 2.0 - min_x * scale
-        offset_y = top + padding + (avail_h - scaled_h) / 2.0 - min_y * scale
-
-        scaled_polylines: list[Polyline] = [
-            [(x * scale + offset_x, y * scale + offset_y) for x, y in pl]
-            for pl in polylines
-        ]
 
         progress(100)
         return scaled_polylines

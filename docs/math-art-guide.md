@@ -560,6 +560,44 @@ as contour lines or hatch-filled blobs. Optionally seeded from, or styled by, a 
 
 ---
 
+## Noise Ridgeline
+
+**Generator:** Noise Ridgeline
+
+The *Unknown Pleasures* ridgeline look — stacked rows whose peaks hide the rows behind
+them — driven by Perlin terrain instead of audio. Uses the same hidden-line ridgeline
+renderer as the Audio Waveform generator. Optionally the loaded image is the height map.
+
+### Parameters
+
+| Parameter | Description |
+|-----------|-------------|
+| `terrain` | **Perlin** hills, **Ridged** (sharp-crested) noise, or **Image** (loaded picture as height map; `image_height` picks dark- or bright-is-high) |
+| `rows`, `cols` | Number of ridgelines and samples per row |
+| `noise_scale`, `octaves`, `persistence`, `lacunarity` | Perlin noise shape (features across the width, detail layers) |
+| `sea_level` | Heights below this fraction flatten to the baseline, leaving sparse peaks on flat rows (default 0.45) |
+| `terrain_power` | Peakiness — above 1 flattens valleys and sharpens peaks |
+| `envelope`, `envelope_strength` | Taper toward the edges: **Hann** (sides), **Centre Peak** (a guaranteed central mountain), **Radial** |
+| `amplitude` | Peak height in units of row spacing — higher means more occlusion |
+| `row_spacing_mm`, `smoothing` | Row baseline spacing and per-row Gaussian smoothing |
+| `hlr` | Hidden line removal (front rows hide those behind) |
+| `mirror` | Also draw each ridge downward |
+| `seed` | Random seed |
+
+### Presets
+
+Mountain Range · Sharp Ridges · Lone Peak · Rolling Hills · Dense Weave · Mirrored ·
+Image Heightmap
+
+### Tips
+
+- `sea_level` and `amplitude` are the two knobs that make it read as mountains: raise
+  both for dramatic peaks over flat ground.
+- Rows with hidden-line removal are split where they go behind a peak, so run Optimize
+  before plotting a dense weave.
+
+---
+
 ## Voronoi / Delaunay
 
 **Generator:** Voronoi / Delaunay
