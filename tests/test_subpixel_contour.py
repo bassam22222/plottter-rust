@@ -517,7 +517,7 @@ class TestFillsStillWork:
         closed, fillable (outer, holes) pair — close_border closes it against
         the canvas boundary instead of dropping it (regression: edge content
         was silently dropped after the cv2->marching-squares rewire)."""
-        from plottter.generators.contour._fills import _fill_polygon_concentric
+        from plottter.processing.fill import fill_polygon_concentric
 
         size = self.SIZE
         img = np.full((size, size), 255, dtype=np.uint8)
@@ -534,25 +534,25 @@ class TestFillsStillWork:
         # The edge band is the widest region; its concentric fill must be non-empty.
         widest = max(pairs, key=lambda pr: len(pr[0]))
         outer, holes = widest
-        assert _fill_polygon_concentric(outer, holes, spacing_mm=2.0), (
+        assert fill_polygon_concentric(outer, holes, spacing_mm=2.0), (
             "Edge-crossing region should be fillable once closed against the border"
         )
 
     def test_hatch_fill_non_empty(self):
         """Hatching fill on a circle produces non-empty output."""
-        from plottter.generators.contour._fills import _fill_polygon_hatch
+        from plottter.processing.fill import fill_polygon_hatch
 
         img = self._make_circle_image()
         pairs = self._extract(img)
         assert pairs, "Need at least one pair to test hatching"
 
         outer, holes = pairs[0]
-        fill_lines = _fill_polygon_hatch(outer, holes, angle_deg=45.0, spacing_mm=2.0)
+        fill_lines = fill_polygon_hatch(outer, holes, angle_deg=45.0, spacing_mm=2.0)
         assert fill_lines, "Hatching fill should produce non-empty output for a circle"
 
     def test_hatch_fill_lines_within_bounds(self):
         """All hatch fill lines lie within the outer ring's bounding box."""
-        from plottter.generators.contour._fills import _fill_polygon_hatch
+        from plottter.processing.fill import fill_polygon_hatch
         from shapely.geometry import Point, Polygon as ShapelyPolygon
 
         img = self._make_circle_image()
@@ -560,7 +560,7 @@ class TestFillsStillWork:
         assert pairs
 
         outer, holes = pairs[0]
-        fill_lines = _fill_polygon_hatch(outer, holes, angle_deg=0.0, spacing_mm=2.0)
+        fill_lines = fill_polygon_hatch(outer, holes, angle_deg=0.0, spacing_mm=2.0)
         assert fill_lines
 
         # Build the outer polygon in mm space for containment checking
@@ -575,19 +575,19 @@ class TestFillsStillWork:
 
     def test_concentric_fill_non_empty(self):
         """Concentric fill on a circle produces non-empty output."""
-        from plottter.generators.contour._fills import _fill_polygon_concentric
+        from plottter.processing.fill import fill_polygon_concentric
 
         img = self._make_circle_image()
         pairs = self._extract(img)
         assert pairs, "Need at least one pair to test concentric fill"
 
         outer, holes = pairs[0]
-        fill_lines = _fill_polygon_concentric(outer, holes, spacing_mm=2.0)
+        fill_lines = fill_polygon_concentric(outer, holes, spacing_mm=2.0)
         assert fill_lines, "Concentric fill should produce non-empty output for a circle"
 
     def test_concentric_fill_lines_within_bounds(self):
         """All concentric fill rings lie within the outer ring's bounding box."""
-        from plottter.generators.contour._fills import _fill_polygon_concentric
+        from plottter.processing.fill import fill_polygon_concentric
         from shapely.geometry import Point, Polygon as ShapelyPolygon
 
         img = self._make_circle_image()
@@ -595,7 +595,7 @@ class TestFillsStillWork:
         assert pairs
 
         outer, holes = pairs[0]
-        fill_lines = _fill_polygon_concentric(outer, holes, spacing_mm=2.0)
+        fill_lines = fill_polygon_concentric(outer, holes, spacing_mm=2.0)
         assert fill_lines
 
         outer_poly = ShapelyPolygon([(p[0], p[1]) for p in outer])

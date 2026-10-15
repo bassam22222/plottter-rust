@@ -80,6 +80,7 @@ from plottter.generators.base import (
     StringParam,
 )
 from plottter.models import Canvas, Polyline
+from plottter.processing.fill import fill_polygon, group_closed_rings
 
 
 # ---------------------------------------------------------------------------
@@ -414,145 +415,13 @@ def _render_ttf_text(
             if render_mode in ("Filled", "Outline + Filled") and shifted:
                 # Classify contours into outer boundaries and holes so that
                 # counter spaces ("o", "p", "B", "8", etc.) are not filled.
-                glyph_groups = _classify_glyph_contours(shifted)
-                for outer, glyph_holes in glyph_groups:
-                    fill_lines = _compute_fill(outer, glyph_holes, fill_type,
-                                               fill_spacing_mm, fill_angle)
-                    result.extend(fill_lines)
+                for outer, glyph_holes in group_closed_rings(shifted):
+                    result.extend(fill_polygon(outer, glyph_holes, fill_type,
+                                               fill_spacing_mm, fill_angle))
 
             pen_x += _advance(ch)
 
     return result, max_width, total_height
-
-
-def _compute_fill(
-    polygon: Polyline,
-    holes: list[Polyline],
-    fill_type: str,
-    spacing_mm: float,
-    angle_deg: float,
-) -> list[Polyline]:
-    """Fill *polygon* (minus *holes*) with the selected fill pattern."""
-    # NOTE: depends on private helpers from contour.py. If contour.py is
-    # refactored, update these imports accordingly (or extract shared fill
-    # utilities to a common module).
-    from plottter.generators.contour import (  # lazy import to avoid circular
-        _fill_polygon_concentric,
-        _fill_polygon_hatch,
-    )
-
-    if fill_type == "Hatching":
-        return _fill_polygon_hatch(polygon, holes, angle_deg, spacing_mm)
-    elif fill_type == "Cross-hatch":
-        lines1 = _fill_polygon_hatch(polygon, holes, angle_deg, spacing_mm)
-        lines2 = _fill_polygon_hatch(polygon, holes, angle_deg + 90.0, spacing_mm)
-        return lines1 + lines2
-    elif fill_type == "Concentric":
-        return _fill_polygon_concentric(polygon, holes, spacing_mm)
-    else:
-        return _fill_polygon_hatch(polygon, holes, angle_deg, spacing_mm)
-
-
-def _signed_area(contour: Polyline) -> float:
-    """Compute signed area via the shoelace formula.
-
-    Positive result means counter-clockwise winding in standard math
-    coordinates (y-up).  Used internally for debugging; the main
-    classification uses geometric containment which is font-format
-    agnostic.
-    """
-    n = len(contour)
-    if n < 3:
-        return 0.0
-    area = 0.0
-    for i in range(n):
-        x0, y0 = contour[i]
-        x1, y1 = contour[(i + 1) % n]
-        area += x0 * y1 - x1 * y0
-    return area * 0.5
-
-
-def _point_in_contour(px: float, py: float, contour: Polyline) -> bool:
-    """Ray-casting even-odd point-in-polygon test."""
-    inside = False
-    j = len(contour) - 1
-    for i in range(len(contour)):
-        xi, yi = contour[i]
-        xj, yj = contour[j]
-        if (yi > py) != (yj > py):
-            denom = yj - yi
-            if denom != 0.0 and px < (xj - xi) * (py - yi) / denom + xi:
-                inside = not inside
-        j = i
-    return inside
-
-
-def _classify_glyph_contours(
-    contours: list[Polyline],
-) -> list[tuple[Polyline, list[Polyline]]]:
-    """Separate glyph contours into outer shapes and their holes.
-
-    Returns a list of ``(outer_contour, [hole_contours])`` pairs.
-    Works for both TrueType and CFF/OTF fonts regardless of their
-    winding-direction convention, because it uses the geometric
-    even-odd containment rule rather than signed area:
-
-    * A contour whose centroid is inside an *even* number of other
-      contours is an outer boundary (0, 2, 4 … enclosing rings).
-    * A contour whose centroid is inside an *odd* number of other
-      contours is a hole.
-
-    Each hole is then assigned to the single outer contour that
-    directly contains it.
-    """
-    if not contours:
-        return []
-    if len(contours) == 1:
-        return [(contours[0], [])]
-
-    n = len(contours)
-
-    def _centroid(c: Polyline) -> tuple[float, float]:
-        if not c:
-            return (0.0, 0.0)
-        return (sum(p[0] for p in c) / len(c), sum(p[1] for p in c) / len(c))
-
-    centroids = [_centroid(c) for c in contours]
-    # Use absolute area to avoid false containment: a contour can only be
-    # contained inside a strictly larger one.  Without the area guard the
-    # centroid of a large outer ring can fall inside a small inner hole that
-    # is concentric, causing both to be mis-classified as holes.
-    areas = [abs(_signed_area(c)) for c in contours]
-
-    containment = [0] * n
-    for i in range(n):
-        if not contours[i]:
-            continue
-        px, py = centroids[i]
-        for j in range(n):
-            if i == j or not contours[j]:
-                continue
-            # Skip contours that are the same size or smaller; a contour
-            # cannot meaningfully be contained inside a smaller one.
-            if areas[j] <= areas[i]:
-                continue
-            if _point_in_contour(px, py, contours[j]):
-                containment[i] += 1
-
-    outers = [i for i in range(n) if contours[i] and containment[i] % 2 == 0]
-    hole_idxs = [i for i in range(n) if contours[i] and containment[i] % 2 == 1]
-
-    result: list[tuple[Polyline, list[Polyline]]] = []
-    for oi in outers:
-        outer = contours[oi]
-        associated_holes: list[Polyline] = []
-        for hi in hole_idxs:
-            phx, phy = centroids[hi]
-            if _point_in_contour(phx, phy, outer):
-                associated_holes.append(contours[hi])
-        result.append((outer, associated_holes))
-
-    return result if result else [(c, []) for c in contours]
 
 
 def _rotate_polylines(

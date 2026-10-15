@@ -1,9 +1,27 @@
-"""Perimeter-plus-zigzag solid fill ("Solid (Adaptive)") for ContourGenerator.
+"""Polygon fills — hatch, concentric, solid and adaptive — for any closed shape.
 
-The plain Solid fill clips independent horizontal scanlines to each ink
-polygon.  On a drawing made of thin strokes that cuts every stroke into
-hundreds of short dashes — one pen lift each — and the dashes' ends make a
-ragged edge.  This fill does what CNC pocketing and 3D-print slicers do:
+The single home of every fill algorithm: the Contour generator's Line-Art
+fills, Text's filled glyphs, Reaction-Diffusion's hatch render, Shape
+Drawing's fills and the Tools → Fill Closed Paths… processing tool all call
+into this module.
+
+Two levels of API:
+
+* **Per polygon** — :func:`fill_polygon` dispatches a style name from
+  :data:`FILL_STYLES` to :func:`fill_polygon_hatch`,
+  :func:`fill_polygon_concentric` or :func:`fill_polygon_adaptive`.  Each
+  takes an outer boundary plus its holes, in mm.
+* **Per layer** — :func:`fill_closed_paths` finds the closed paths in a list
+  of polylines (:func:`split_closed_paths`), pairs outer boundaries with
+  their holes by even-odd nesting (:func:`group_closed_rings`) and fills
+  each shape.  It returns the fill lines only; whether the outlines are kept
+  is the caller's choice.
+
+**Solid (Adaptive)** does what CNC pocketing and 3D-print slicers do.  The
+plain Solid fill clips independent horizontal scanlines to each polygon; on
+a drawing made of thin strokes that cuts every stroke into hundreds of short
+dashes — one pen lift each — and the dashes' ends make a ragged edge.
+Instead:
 
 1. **Perimeter rings** — ``perimeter_rings`` inward offsets of the shape at
    ``spacing_mm`` steps follow the shape's own outline, so a stroke only a
@@ -29,8 +47,24 @@ Only broad regions reach step 2, which is where scanlines are efficient.
 from __future__ import annotations
 
 import math
+from typing import Callable
 
 from plottter.models import Polyline
+
+#: Fill style names, in the order every fill picker lists them.
+FILL_STYLES: tuple[str, ...] = (
+    "Solid",
+    "Solid (Adaptive)",
+    "Hatching",
+    "Cross-hatch",
+    "Concentric",
+)
+
+#: Styles whose line direction is set by ``angle_deg``.
+ANGLED_FILL_STYLES: tuple[str, ...] = ("Solid (Adaptive)", "Hatching", "Cross-hatch")
+
+#: Rings smaller than this (mm²) are specks, not fillable shapes.
+_MIN_RING_AREA = 1e-6
 
 #: Containment tolerance for connectors, as a fraction of the spacing.
 _CONTAIN_TOL = 0.05
@@ -42,6 +76,379 @@ _MAX_CONNECT_SPACINGS = 3.0
 #: Longest connector routed along the innermost perimeter ring, in spacings.
 #: Retracing a ring further than this reads as a darker edge on paper.
 _MAX_WALK_SPACINGS = 10.0
+
+
+# ----------------------------------------------------------------------
+# Per-layer API
+# ----------------------------------------------------------------------
+
+
+def split_closed_paths(
+    paths: list[Polyline],
+    close_tol_mm: float = 0.05,
+) -> tuple[list[Polyline], list[Polyline]]:
+    """Partition *paths* into ``(closed, open)``.
+
+    A path is closed when it has at least three points and its first and
+    last points lie within *close_tol_mm* of each other.  Paths keep their
+    original order within each list and are not modified.
+    """
+    closed: list[Polyline] = []
+    open_: list[Polyline] = []
+    for p in paths:
+        if len(p) >= 3 and math.dist(p[0], p[-1]) <= close_tol_mm:
+            closed.append(p)
+        else:
+            open_.append(p)
+    return closed, open_
+
+
+def fill_closed_paths(
+    paths: list[Polyline],
+    style: str,
+    spacing_mm: float,
+    angle_deg: float = 45.0,
+    rings: int = 1,
+    close_tol_mm: float = 0.05,
+    progress_callback: Callable[[int], None] | None = None,
+    cancelled: Callable[[], bool] | None = None,
+) -> list[Polyline]:
+    """Fill every closed shape among *paths*; return the fill lines only.
+
+    Open paths are ignored.  Closed paths are paired into outer boundaries
+    and holes by :func:`group_closed_rings` (even-odd), so letter counters,
+    windows in a building outline or a ring drawn inside another stay
+    empty.  ``progress_callback`` receives 0..100; if ``cancelled`` returns
+    True the fills computed so far are returned.
+    """
+    if style not in FILL_STYLES:
+        raise ValueError(f"Unknown fill style {style!r}; expected one of {FILL_STYLES}")
+    closed, _ = split_closed_paths(paths, close_tol_mm)
+    groups = group_closed_rings(closed)
+    result: list[Polyline] = []
+    total = len(groups)
+    for i, (outer, holes) in enumerate(groups):
+        if cancelled is not None and cancelled():
+            break
+        result.extend(fill_polygon(outer, holes, style, spacing_mm, angle_deg, rings))
+        if progress_callback is not None:
+            progress_callback(int(100 * (i + 1) / total))
+    return result
+
+
+def group_closed_rings(
+    rings: list[Polyline],
+) -> list[tuple[Polyline, list[Polyline]]]:
+    """Pair closed rings into ``(outer, [holes])`` shapes by even-odd nesting.
+
+    A ring's depth is the number of strictly larger rings containing a point
+    inside it: even depth is an outer boundary (0, 2, 4 … enclosing rings),
+    odd depth a hole, which belongs to its smallest enclosing ring.  This is
+    geometric, so it works regardless of winding direction (TrueType vs CFF
+    glyphs, hand-drawn shapes).  A representative point is used rather than
+    the centroid, which can fall outside a concave ring.
+
+    Self-intersecting rings are split into their valid parts first.  A ring
+    drawn twice (same outline) is counted once — otherwise the copy would
+    nest inside the original as a hole and cancel the fill.  Rings may be
+    given open (first != last); returned rings are always closed.
+    """
+    try:
+        from shapely.geometry import Polygon
+        from shapely.strtree import STRtree
+        from shapely.validation import make_valid
+    except ImportError:  # pragma: no cover
+        return []
+
+    polys: list = []
+    for ring in rings:
+        if len(ring) < 3:
+            continue
+        try:
+            poly = Polygon(ring)
+        except Exception:
+            continue
+        if not poly.is_valid:
+            for part in _polygons_of(make_valid(poly)):
+                for r in (part.exterior, *part.interiors):
+                    polys.append(Polygon(r))
+        else:
+            polys.append(poly)
+    polys = [p for p in polys if p.area >= _MIN_RING_AREA]
+    if not polys:
+        return []
+
+    n = len(polys)
+    areas = [p.area for p in polys]
+    points = [p.representative_point() for p in polys]
+    tree = STRtree(polys)
+
+    def same_area(i: int, j: int) -> bool:
+        return abs(areas[j] - areas[i]) <= 1e-9 * max(areas[i], 1.0)
+
+    # Pass 1: the same outline drawn again — keep the first copy.  Done
+    # before counting depth so no ring counts both copies as containers.
+    duplicate = [False] * n
+    for i in range(n):
+        for j in tree.query(points[i]):
+            j = int(j)
+            if (
+                j < i
+                and not duplicate[j]
+                and same_area(i, j)
+                and polys[i].symmetric_difference(polys[j]).area <= 1e-6 * areas[i]
+            ):
+                duplicate[i] = True
+                break
+
+    # Pass 2: nesting depth and smallest enclosing ring.
+    depth = [0] * n
+    parent: list[int | None] = [None] * n
+    for i in range(n):
+        if duplicate[i]:
+            continue
+        for j in tree.query(points[i]):
+            j = int(j)
+            if j == i or duplicate[j] or areas[j] < areas[i] or same_area(i, j):
+                continue
+            if not polys[j].contains(points[i]):
+                continue
+            depth[i] += 1
+            if parent[i] is None or areas[j] < areas[parent[i]]:
+                parent[i] = j
+
+    holes_of: dict[int, list[int]] = {}
+    for i in range(n):
+        if duplicate[i] or depth[i] % 2 == 0:
+            continue
+        p = parent[i]
+        if p is not None and depth[p] % 2 == 0:
+            holes_of.setdefault(p, []).append(i)
+
+    def ring_of(k: int) -> Polyline:
+        return [(float(x), float(y)) for x, y in polys[k].exterior.coords]
+
+    return [
+        (ring_of(i), [ring_of(h) for h in holes_of.get(i, [])])
+        for i in range(n)
+        if not duplicate[i] and depth[i] % 2 == 0
+    ]
+
+
+# ----------------------------------------------------------------------
+# Per-polygon fills
+# ----------------------------------------------------------------------
+
+
+def fill_polygon(
+    outer: Polyline,
+    holes: list[Polyline],
+    style: str,
+    spacing_mm: float,
+    angle_deg: float = 45.0,
+    rings: int = 1,
+) -> list[Polyline]:
+    """Fill one polygon (minus *holes*) in the named style from :data:`FILL_STYLES`.
+
+    ``Solid`` is horizontal hatching (the angle is ignored); ``Cross-hatch``
+    is two hatch passes at ``angle_deg`` and ``angle_deg + 90``; ``rings``
+    is the perimeter ring count of ``Solid (Adaptive)``.
+    """
+    if style == "Solid":
+        return fill_polygon_hatch(outer, holes, 0.0, spacing_mm)
+    if style == "Solid (Adaptive)":
+        return fill_polygon_adaptive(outer, holes, spacing_mm, rings, angle_deg)
+    if style == "Hatching":
+        return fill_polygon_hatch(outer, holes, angle_deg, spacing_mm)
+    if style == "Cross-hatch":
+        return (
+            fill_polygon_hatch(outer, holes, angle_deg, spacing_mm)
+            + fill_polygon_hatch(outer, holes, angle_deg + 90.0, spacing_mm)
+        )
+    if style == "Concentric":
+        return fill_polygon_concentric(outer, holes, spacing_mm)
+    raise ValueError(f"Unknown fill style {style!r}; expected one of {FILL_STYLES}")
+
+
+def fill_polygon_hatch(
+    polygon_pts: Polyline,
+    hole_pts_list: list[Polyline],
+    angle_deg: float,
+    spacing_mm: float,
+) -> list[Polyline]:
+    """Fill a polygon with parallel hatch lines clipped to its interior.
+
+    Uses Shapely to clip scan lines to the polygon (minus any holes).
+    Returns a list of Polylines (line segments inside the polygon).
+
+    Parameters
+    ----------
+    polygon_pts:    Outer boundary as a list of (x_mm, y_mm) points (closed).
+    hole_pts_list:  List of hole boundaries (each a closed Polyline).
+    angle_deg:      Angle of hatch lines in degrees (0 = horizontal).
+    spacing_mm:     Distance between hatch lines in mm.
+    """
+    try:
+        from shapely.geometry import LineString, MultiLineString, MultiPolygon, Polygon
+        from shapely.ops import unary_union
+    except ImportError:  # pragma: no cover
+        return []
+
+    if len(polygon_pts) < 3:
+        return []
+
+    # Build Shapely polygon with optional holes
+    shell = [(p[0], p[1]) for p in polygon_pts]
+    holes = [[(p[0], p[1]) for p in h] for h in hole_pts_list if len(h) >= 3]
+    try:
+        poly = Polygon(shell, holes)
+        if not poly.is_valid:
+            poly = poly.buffer(0)
+        if poly.is_empty:
+            return []
+    except Exception:
+        return []
+
+    # Handle MultiPolygon (e.g. from self-intersecting contours normalised by
+    # buffer(0)): process each sub-polygon independently and combine results.
+    if poly.geom_type == "MultiPolygon":
+        combined: list[Polyline] = []
+        for sub_poly in poly.geoms:
+            if sub_poly.is_empty:
+                continue
+            sub_pts: Polyline = [(float(c[0]), float(c[1])) for c in sub_poly.exterior.coords]
+            sub_holes_pts: list[Polyline] = [
+                [(float(c[0]), float(c[1])) for c in ring.coords]
+                for ring in sub_poly.interiors
+            ]
+            combined.extend(fill_polygon_hatch(sub_pts, sub_holes_pts, angle_deg, spacing_mm))
+        return combined
+
+    # Rotate coordinate system so hatch lines are always horizontal,
+    # then rotate results back.
+    angle_rad = math.radians(angle_deg)
+    cos_a = math.cos(angle_rad)
+    sin_a = math.sin(angle_rad)
+    cos_na = math.cos(-angle_rad)
+    sin_na = math.sin(-angle_rad)
+
+    def rotate(x: float, y: float, c: float, s: float) -> tuple[float, float]:
+        return (c * x - s * y, s * x + c * y)
+
+    # Get bounds of rotated polygon
+    coords = list(poly.exterior.coords)
+    rot_coords = [rotate(x, y, cos_a, sin_a) for x, y in coords]
+    xs = [c[0] for c in rot_coords]
+    ys = [c[1] for c in rot_coords]
+    min_x, max_x = min(xs), max(xs)
+    min_y, max_y = min(ys), max(ys)
+
+    if spacing_mm <= 0:
+        return []
+
+    result: list[Polyline] = []
+    y = min_y
+    while y <= max_y + spacing_mm:
+        # Create a long scan line in the rotated coordinate system
+        x0 = min_x - 1.0
+        x1 = max_x + 1.0
+        # Rotate the scan line back to original coordinates
+        p0 = rotate(x0, y, cos_na, sin_na)
+        p1 = rotate(x1, y, cos_na, sin_na)
+        scan = LineString([p0, p1])
+
+        try:
+            clipped = poly.intersection(scan)
+        except Exception:
+            y += spacing_mm
+            continue
+
+        if clipped.is_empty:
+            y += spacing_mm
+            continue
+
+        # Collect all line segments from the intersection result
+        geoms = []
+        if clipped.geom_type == "LineString":
+            geoms = [clipped]
+        elif clipped.geom_type in ("MultiLineString", "GeometryCollection"):
+            geoms = [g for g in clipped.geoms if g.geom_type == "LineString"]
+
+        for geom in geoms:
+            pts = list(geom.coords)
+            if len(pts) >= 2:
+                result.append([(float(p[0]), float(p[1])) for p in pts])
+
+        y += spacing_mm
+
+    return result
+
+
+def fill_polygon_concentric(
+    polygon_pts: Polyline,
+    hole_pts_list: list[Polyline],
+    spacing_mm: float,
+) -> list[Polyline]:
+    """Fill a polygon with progressively inward offset contours (concentric).
+
+    Uses Shapely buffer(-offset) to compute inward offsets until the shape
+    collapses.  Each offset ring is added as a separate Polyline.
+
+    Parameters
+    ----------
+    polygon_pts:    Outer boundary as a list of (x_mm, y_mm) points.
+    hole_pts_list:  List of hole boundaries (each a closed Polyline).
+    spacing_mm:     Inward offset step in mm.
+    """
+    try:
+        from shapely.geometry import MultiPolygon, Polygon
+    except ImportError:  # pragma: no cover
+        return []
+
+    if len(polygon_pts) < 3 or spacing_mm <= 0:
+        return []
+
+    shell = [(p[0], p[1]) for p in polygon_pts]
+    holes = [[(p[0], p[1]) for p in h] for h in hole_pts_list if len(h) >= 3]
+    try:
+        poly = Polygon(shell, holes)
+        if not poly.is_valid:
+            poly = poly.buffer(0)
+        if poly.is_empty:
+            return []
+    except Exception:
+        return []
+
+    result: list[Polyline] = []
+    offset = spacing_mm
+
+    # Safety cap: max 500 rings to avoid infinite loops on degenerate shapes
+    for _ in range(500):
+        shrunk = poly.buffer(-offset)
+        if shrunk.is_empty:
+            break
+
+        # Collect all exterior rings from the shrunk geometry
+        polys = []
+        if shrunk.geom_type == "Polygon":
+            polys = [shrunk]
+        elif shrunk.geom_type == "MultiPolygon":
+            polys = list(shrunk.geoms)
+        elif shrunk.geom_type == "GeometryCollection":
+            polys = [g for g in shrunk.geoms if g.geom_type == "Polygon"]
+
+        for p in polys:
+            coords = list(p.exterior.coords)
+            if len(coords) >= 2:
+                poly_line: Polyline = [(float(c[0]), float(c[1])) for c in coords]
+                # Close if not already closed
+                if poly_line[0] != poly_line[-1]:
+                    poly_line.append(poly_line[0])
+                result.append(poly_line)
+
+        offset += spacing_mm
+
+    return result
 
 
 def fill_polygon_adaptive(

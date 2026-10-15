@@ -913,7 +913,8 @@ class _UIBuildMixin:
         sd_form.addRow(QLabel("Tool"), self._sd_tool_combo)
 
         self._sd_fill_combo = QComboBox()
-        self._sd_fill_combo.addItems(["None", "Hatching", "Cross-hatch", "Concentric"])
+        from plottter.processing.fill import FILL_STYLES
+        self._sd_fill_combo.addItems(["None", *FILL_STYLES])
         sd_form.addRow(QLabel("Fill"), self._sd_fill_combo)
 
         self._sd_fill_spacing_spin = QDoubleSpinBox()

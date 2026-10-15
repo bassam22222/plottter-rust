@@ -224,7 +224,7 @@ class ReactionDiffusionGenerator(Generator):
             return []
         gray = (255.0 * (1.0 - (b - lo) / (hi - lo))).astype(np.uint8)
 
-        from .contour._fills import _fill_polygon_hatch
+        from plottter.processing.fill import fill_polygon_hatch
         from .contour._isolines import _extract_contours_with_hierarchy, _trace_isolines
 
         x1, y1, x2, y2 = canvas.drawing_area()
@@ -254,7 +254,7 @@ class ReactionDiffusionGenerator(Generator):
                 if render == "Outline + Hatch":
                     result.append(outer)
                     result.extend(holes)
-                result.extend(_fill_polygon_hatch(outer, holes, angle, spacing))
+                result.extend(fill_polygon_hatch(outer, holes, angle, spacing))
                 if progress_callback and pairs:
                     progress_callback(80 + int(20 * (idx + 1) / len(pairs)))
         if progress_callback:

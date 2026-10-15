@@ -267,35 +267,35 @@ class TestFillFunctions:
         return [(5.0, 5.0), (15.0, 5.0), (15.0, 15.0), (5.0, 15.0), (5.0, 5.0)]
 
     def test_hatch_fill_produces_lines(self):
-        from plottter.generators.contour import _fill_polygon_hatch
+        from plottter.processing.fill import fill_polygon_hatch
         pts = self._square_polygon()
-        lines = _fill_polygon_hatch(pts, [], 45.0, 1.0)
+        lines = fill_polygon_hatch(pts, [], 45.0, 1.0)
         assert len(lines) > 0
         for line in lines:
             assert len(line) >= 2
 
     def test_hatch_fill_clipped_to_boundary(self):
         """All hatch line endpoints should lie within the polygon bounding box."""
-        from plottter.generators.contour import _fill_polygon_hatch
+        from plottter.processing.fill import fill_polygon_hatch
         pts = self._square_polygon()
-        lines = _fill_polygon_hatch(pts, [], 0.0, 1.0)
+        lines = fill_polygon_hatch(pts, [], 0.0, 1.0)
         for line in lines:
             for x, y in line:
                 assert 4.9 <= x <= 15.1, f"x={x} out of boundary"
                 assert 4.9 <= y <= 15.1, f"y={y} out of boundary"
 
     def test_concentric_fill_produces_rings(self):
-        from plottter.generators.contour import _fill_polygon_concentric
+        from plottter.processing.fill import fill_polygon_concentric
         pts = self._square_polygon()
-        rings = _fill_polygon_concentric(pts, [], 1.0)
+        rings = fill_polygon_concentric(pts, [], 1.0)
         assert len(rings) > 0
 
     def test_concentric_rings_shrink_inward(self):
         """Concentric rings should all lie inside the original polygon."""
-        from plottter.generators.contour import _fill_polygon_concentric
+        from plottter.processing.fill import fill_polygon_concentric
         from shapely.geometry import Polygon, Point
         pts = self._square_polygon()
-        rings = _fill_polygon_concentric(pts, [], 0.5)
+        rings = fill_polygon_concentric(pts, [], 0.5)
         outer = Polygon(pts)
         for ring in rings:
             for x, y in ring:

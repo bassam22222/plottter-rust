@@ -22,7 +22,7 @@ from ._fmm import (
     _compute_fmm_field, _trace_fmm_topographic, _fmm_displacement,
     _compute_fmm_wave_y_positions, _fmm_wave, _fmm_radial,
 )
-from ._fills import _fill_polygon_hatch, _fill_polygon_concentric
+from plottter.processing.fill import fill_polygon
 
 
 @register_generator
@@ -207,36 +207,9 @@ class ContourGenerator(Generator):
                     if progress_callback and total > 0:
                         progress_callback(60 + int(idx / total * 35))
 
-                    if fill_style == "Solid":
-                        fill_lines = _fill_polygon_hatch(
-                            outer, holes, 0.0, fill_spacing_mm
-                        )
-                        result.extend(fill_lines)
-                    elif fill_style == "Solid (Adaptive)":
-                        from ._adaptive_fill import fill_polygon_adaptive
-                        result.extend(fill_polygon_adaptive(
-                            outer, holes, fill_spacing_mm, fill_rings, fill_angle
-                        ))
-                    elif fill_style == "Hatching":
-                        fill_lines = _fill_polygon_hatch(
-                            outer, holes, fill_angle, fill_spacing_mm
-                        )
-                        result.extend(fill_lines)
-                    elif fill_style == "Cross-hatch":
-                        # Two perpendicular passes
-                        fill_lines = _fill_polygon_hatch(
-                            outer, holes, fill_angle, fill_spacing_mm
-                        )
-                        result.extend(fill_lines)
-                        fill_lines2 = _fill_polygon_hatch(
-                            outer, holes, fill_angle + 90.0, fill_spacing_mm
-                        )
-                        result.extend(fill_lines2)
-                    elif fill_style == "Concentric":
-                        fill_lines = _fill_polygon_concentric(
-                            outer, holes, fill_spacing_mm
-                        )
-                        result.extend(fill_lines)
+                    result.extend(fill_polygon(
+                        outer, holes, fill_style, fill_spacing_mm, fill_angle, fill_rings
+                    ))
 
             if bool(params.get("smooth_curves", False)):
                 from plottter.processing.curves import fit_curves as _fit_curves

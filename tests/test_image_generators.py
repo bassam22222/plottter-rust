@@ -2125,68 +2125,68 @@ class TestContourGeneratorFillOptions:
     # --- Unit tests for helper functions ---
 
     def test_fill_polygon_hatch_basic(self):
-        """_fill_polygon_hatch returns line segments inside a simple square."""
-        from plottter.generators.contour import _fill_polygon_hatch
+        """fill_polygon_hatch returns line segments inside a simple square."""
+        from plottter.processing.fill import fill_polygon_hatch
         # 20x20 mm square
         square = [(0, 0), (20, 0), (20, 20), (0, 20), (0, 0)]
-        lines = _fill_polygon_hatch(square, [], angle_deg=0.0, spacing_mm=2.0)
+        lines = fill_polygon_hatch(square, [], angle_deg=0.0, spacing_mm=2.0)
         assert len(lines) > 0, "Hatch should produce lines inside the square"
         # Each segment must have at least 2 points and lie within the square's x-range
         for seg in lines:
             assert len(seg) >= 2
 
     def test_fill_polygon_hatch_empty_when_degenerate(self):
-        """_fill_polygon_hatch returns [] for a degenerate input."""
-        from plottter.generators.contour import _fill_polygon_hatch
-        lines = _fill_polygon_hatch([], [], angle_deg=45.0, spacing_mm=1.0)
+        """fill_polygon_hatch returns [] for a degenerate input."""
+        from plottter.processing.fill import fill_polygon_hatch
+        lines = fill_polygon_hatch([], [], angle_deg=45.0, spacing_mm=1.0)
         assert lines == []
 
     def test_fill_polygon_hatch_zero_spacing_returns_empty(self):
-        """_fill_polygon_hatch returns [] when spacing_mm == 0."""
-        from plottter.generators.contour import _fill_polygon_hatch
+        """fill_polygon_hatch returns [] when spacing_mm == 0."""
+        from plottter.processing.fill import fill_polygon_hatch
         square = [(0, 0), (20, 0), (20, 20), (0, 20), (0, 0)]
-        lines = _fill_polygon_hatch(square, [], angle_deg=45.0, spacing_mm=0.0)
+        lines = fill_polygon_hatch(square, [], angle_deg=45.0, spacing_mm=0.0)
         assert lines == []
 
     def test_fill_polygon_concentric_basic(self):
-        """_fill_polygon_concentric produces inward rings for a large square."""
-        from plottter.generators.contour import _fill_polygon_concentric
+        """fill_polygon_concentric produces inward rings for a large square."""
+        from plottter.processing.fill import fill_polygon_concentric
         # 40x40 mm square — enough room for several rings at 5mm spacing
         square = [(0, 0), (40, 0), (40, 40), (0, 40), (0, 0)]
-        rings = _fill_polygon_concentric(square, [], spacing_mm=5.0)
+        rings = fill_polygon_concentric(square, [], spacing_mm=5.0)
         assert len(rings) > 0, "Concentric should produce at least one inner ring"
         for ring in rings:
             assert len(ring) >= 2
 
     def test_fill_polygon_concentric_empty_when_spacing_zero(self):
-        """_fill_polygon_concentric returns [] for spacing_mm == 0."""
-        from plottter.generators.contour import _fill_polygon_concentric
+        """fill_polygon_concentric returns [] for spacing_mm == 0."""
+        from plottter.processing.fill import fill_polygon_concentric
         square = [(0, 0), (20, 0), (20, 20), (0, 20), (0, 0)]
-        rings = _fill_polygon_concentric(square, [], spacing_mm=0.0)
+        rings = fill_polygon_concentric(square, [], spacing_mm=0.0)
         assert rings == []
 
     def test_fill_polygon_hatch_multipolygon_no_crash(self):
-        """_fill_polygon_hatch does not crash when Polygon() normalises to MultiPolygon.
+        """fill_polygon_hatch does not crash when Polygon() normalises to MultiPolygon.
 
         A figure-8 (self-intersecting) contour is invalid and buffer(0) splits it
         into two separate triangles — a MultiPolygon.  The function should return
         hatch lines for both sub-polygons without raising AttributeError.
         """
-        from plottter.generators.contour import _fill_polygon_hatch
+        from plottter.processing.fill import fill_polygon_hatch
         # Figure-8: two triangles sharing a point — self-intersecting
         figure_8 = [(0.0, 0.0), (10.0, 10.0), (10.0, 0.0), (0.0, 10.0), (0.0, 0.0)]
-        lines = _fill_polygon_hatch(figure_8, [], angle_deg=0.0, spacing_mm=1.0)
+        lines = fill_polygon_hatch(figure_8, [], angle_deg=0.0, spacing_mm=1.0)
         assert isinstance(lines, list), "Must return a list, not raise AttributeError"
 
     def test_fill_polygon_concentric_multipolygon_no_crash(self):
-        """_fill_polygon_concentric does not crash for self-intersecting input.
+        """fill_polygon_concentric does not crash for self-intersecting input.
 
         A figure-8 contour normalised by buffer(0) produces a MultiPolygon.
         The function should return rings for both sub-polygons.
         """
-        from plottter.generators.contour import _fill_polygon_concentric
+        from plottter.processing.fill import fill_polygon_concentric
         figure_8 = [(0.0, 0.0), (10.0, 10.0), (10.0, 0.0), (0.0, 10.0), (0.0, 0.0)]
-        rings = _fill_polygon_concentric(figure_8, [], spacing_mm=1.0)
+        rings = fill_polygon_concentric(figure_8, [], spacing_mm=1.0)
         assert isinstance(rings, list), "Must return a list, not raise AttributeError"
 
     def test_extract_contours_with_hierarchy_returns_pairs(self):

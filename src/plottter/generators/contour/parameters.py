@@ -9,6 +9,7 @@ from plottter.generators.base import (
     IntParam,
     Parameter,
 )
+from plottter.processing.fill import ANGLED_FILL_STYLES, FILL_STYLES
 
 
 def build_parameters() -> list[Parameter]:
@@ -366,7 +367,7 @@ def build_parameters() -> list[Parameter]:
         ChoiceParam(
             name="fill",
             label="Fill Style",
-            choices=["None", "Solid", "Solid (Adaptive)", "Hatching", "Cross-hatch", "Concentric"],
+            choices=["None", *FILL_STYLES],
             default="None",
             visible_when={"mode": ["Line Art Trace"]},
             description="Fill style for enclosed contour shapes — None traces outlines only, other options fill the interior",
@@ -386,7 +387,7 @@ def build_parameters() -> list[Parameter]:
             max=5.0,
             step=0.05,
             default=0.3,
-            visible_when={"mode": ["Line Art Trace"], "fill": ["Solid", "Solid (Adaptive)", "Hatching", "Cross-hatch", "Concentric"]},
+            visible_when={"mode": ["Line Art Trace"], "fill": list(FILL_STYLES)},
             description="Spacing between fill lines in millimeters (smaller = denser fill)",
         ),
         FloatParam(
@@ -396,14 +397,14 @@ def build_parameters() -> list[Parameter]:
             max=180.0,
             step=1.0,
             default=45.0,
-            visible_when={"mode": ["Line Art Trace"], "fill": ["Solid (Adaptive)", "Hatching", "Cross-hatch"]},
+            visible_when={"mode": ["Line Art Trace"], "fill": list(ANGLED_FILL_STYLES)},
             description="Angle of hatch / zigzag fill lines in degrees (0 = horizontal, 45 = diagonal, 90 = vertical)",
         ),
         BoolParam(
             name="fill_outline",
             label="Trace Outline",
             default=True,
-            visible_when={"mode": ["Line Art Trace"], "fill": ["Solid", "Solid (Adaptive)", "Hatching", "Cross-hatch", "Concentric"]},
+            visible_when={"mode": ["Line Art Trace"], "fill": list(FILL_STYLES)},
             description="Also draw each filled shape's boundary (and the boundaries of its holes). Turn off for a fill with no edge line, e.g. a pure zigzag block",
         ),
         IntParam(

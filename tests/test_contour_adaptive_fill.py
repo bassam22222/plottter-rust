@@ -15,11 +15,11 @@ import numpy as np
 import pytest
 from shapely.geometry import LineString, Point, Polygon
 
-from plottter.generators.contour._adaptive_fill import (
+from plottter.processing.fill import (
     _zigzag_fill,
     fill_polygon_adaptive,
 )
-from plottter.generators.contour._fills import _fill_polygon_hatch
+from plottter.processing.fill import fill_polygon_hatch
 
 
 def _rect(x0, y0, x1, y1):
@@ -60,7 +60,7 @@ def test_thin_stroke_is_covered_by_rings_alone_as_one_path():
     assert _all_inside(paths, Polygon(_rect(0, 0, 30, 1.0)))
     # Rings run *along* the stroke, so the path is long and has few points
     # relative to a scanline fill of the same shape.
-    scan = _fill_polygon_hatch(_rect(0, 0, 30, 1.0), [], 0.0, 0.3)
+    scan = fill_polygon_hatch(_rect(0, 0, 30, 1.0), [], 0.0, 0.3)
     assert len(scan) >= 3 and len(paths) < len(scan)
 
 
@@ -71,7 +71,7 @@ def test_diagonal_thin_stroke_far_fewer_paths_than_solid():
     c, s = math.cos(math.radians(30)), math.sin(math.radians(30))
     base = [(0, 0), (60, 0), (60, 1.2), (0, 1.2), (0, 0)]
     stroke = [(c * x - s * y, s * x + c * y) for x, y in base]
-    solid = _fill_polygon_hatch(stroke, [], 0.0, 0.3)
+    solid = fill_polygon_hatch(stroke, [], 0.0, 0.3)
     adaptive = fill_polygon_adaptive(stroke, [], 0.3, perimeter_rings=2)
     assert len(solid) > 50
     assert len(adaptive) <= 3
@@ -314,7 +314,7 @@ def test_short_ring_walk_joins_chains_across_a_slot():
     would cross the slot (outside the ink), so the pen walks round the slot
     bottom along the ring instead: 3 mm here, under the cap, so one path
     that visits the slot bottom."""
-    from plottter.generators.contour._adaptive_fill import _chain_pieces
+    from plottter.processing.fill import _chain_pieces
 
     poly = _slot_block(2.0)
     a = [(2, 9), (2, 2), (9.5, 2), (9.5, 9)]
@@ -328,7 +328,7 @@ def test_short_ring_walk_joins_chains_across_a_slot():
 def test_ring_walk_over_the_cap_lifts_instead():
     """Same slot but 6 mm deep: the walk round it is 13 mm, over the cap,
     so the chains stay separate rather than retracing the ring that far."""
-    from plottter.generators.contour._adaptive_fill import _chain_pieces
+    from plottter.processing.fill import _chain_pieces
 
     poly = _slot_block(6.0)
     a = [(2, 9), (2, 2), (9.5, 2), (9.5, 9)]
@@ -341,7 +341,7 @@ def test_ring_walks_are_capped_so_the_ring_is_not_retraced_far(monkeypatch):
     """On the arch the arms' chains end tens of mm apart along the ring.
     Walking that far would draw the ring twice over a long stretch, which
     reads as a darker edge line; the path must lift instead."""
-    import plottter.generators.contour._adaptive_fill as af
+    import plottter.processing.fill as af
 
     walks: list[float] = []
     orig = af._RingWalker.path
@@ -384,7 +384,7 @@ def test_zero_rings_has_no_ring_to_walk_so_it_lifts_instead():
 
 
 def test_ring_walker_takes_the_shorter_arc_in_either_direction():
-    from plottter.generators.contour._adaptive_fill import _RingWalker
+    from plottter.processing.fill import _RingWalker
 
     square = Polygon(_rect(0, 0, 10, 10))
     w = _RingWalker(square, 1e-6)

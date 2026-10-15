@@ -10,7 +10,8 @@ class _ShapeDrawMixin:
         """Show/hide fill spacing and angle controls based on the selected fill type."""
         fill_text = self._sd_fill_combo.currentText()
         has_fill = fill_text != "None"
-        has_angle = fill_text in ("Hatching", "Cross-hatch")
+        from plottter.processing.fill import ANGLED_FILL_STYLES
+        has_angle = fill_text in ANGLED_FILL_STYLES
         self._sd_fill_spacing_label.setVisible(has_fill)
         self._sd_fill_spacing_spin.setVisible(has_fill)
         self._sd_fill_angle_label.setVisible(has_angle)
@@ -58,43 +59,14 @@ class _ShapeDrawMixin:
         is_closed_shape = len(polyline) >= 3 and polyline[0] == polyline[-1]
 
         if fill_text != "None" and is_closed_shape:
-            spacing = self._sd_fill_spacing_spin.value()
-            angle = self._sd_fill_angle_spin.value()
+            from plottter.processing.fill import fill_closed_paths
             try:
-                from plottter.generators.contour import (
-                    _fill_polygon_hatch,
-                    _fill_polygon_concentric,
-                )
-                from shapely.validation import make_valid
-                from shapely.geometry import Polygon
-
-                # Normalize the polygon via make_valid to handle self-intersections
-                raw_poly = Polygon(polyline)
-                valid_geom = make_valid(raw_poly)
-
-                def _polygons_from_geom(geom) -> list:
-                    """Extract individual Polygon objects from any Shapely geometry."""
-                    if geom.geom_type == "Polygon":
-                        return [geom]
-                    elif geom.geom_type in ("MultiPolygon", "GeometryCollection"):
-                        return [g for g in geom.geoms if g.geom_type == "Polygon"]
-                    return []
-
-                for poly in _polygons_from_geom(valid_geom):
-                    outer_pts: list = list(poly.exterior.coords)
-                    hole_pts_list: list = [list(h.coords) for h in poly.interiors]
-
-                    if fill_text == "Hatching":
-                        fill_lines = _fill_polygon_hatch(outer_pts, hole_pts_list, angle, spacing)
-                        new_paths.extend(fill_lines)
-                    elif fill_text == "Cross-hatch":
-                        fill_lines = _fill_polygon_hatch(outer_pts, hole_pts_list, angle, spacing)
-                        fill_lines2 = _fill_polygon_hatch(outer_pts, hole_pts_list, (angle + 90.0) % 180.0, spacing)
-                        new_paths.extend(fill_lines)
-                        new_paths.extend(fill_lines2)
-                    elif fill_text == "Concentric":
-                        fill_rings = _fill_polygon_concentric(outer_pts, hole_pts_list, spacing)
-                        new_paths.extend(fill_rings)
+                new_paths.extend(fill_closed_paths(
+                    [polyline],
+                    fill_text,
+                    self._sd_fill_spacing_spin.value(),
+                    self._sd_fill_angle_spin.value(),
+                ))
             except Exception:
                 pass  # fill is best-effort; always at least keep the stroke
 
