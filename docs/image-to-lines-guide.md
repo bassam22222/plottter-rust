@@ -442,6 +442,45 @@ single path with essentially no pen lifts.
 
 ---
 
+### Circle Packing
+
+**Algorithm:** Circle Packing
+
+Packs non-overlapping circles. In *Image Halftone* mode each circle's radius follows the
+local darkness — **Density** tone (dark = small, tightly packed circles) or **Size** tone
+(dark = big circles, best with filled discs). *Abstract Packing* needs no image and fills
+the drawing area Apollonian-style, largest circles first. Circles are drawn as outlines,
+spiral-filled discs, or concentric rings.
+
+| Parameter | Description |
+|-----------|-------------|
+| `mode` | **Image Halftone** or **Abstract Packing** |
+| `r_min_mm`, `r_max_mm` | Radius range. A candidate that cannot keep at least 70 % of its target radius is rejected, so light areas stay sparse instead of filling with tiny circles |
+| `gap_mm` | Minimum clearance between circles |
+| `tone_mode` | **Density** or **Size** (Image Halftone) |
+| `tone_gamma`, `white_threshold` | Darkness curve; darkness below the threshold gets no circles |
+| `max_circles` | Stop after this many circles |
+| `candidates_per_level` | Placement attempts per radius level (Abstract); smaller levels get proportionally more |
+| `style` | **Outline**, **Spiral Disc** (one continuous stroke per circle) or **Concentric** rings, with `ring_spacing_mm` |
+| `invert`, `brightness`, `contrast`, `blur_radius`, `x_offset_mm`, `y_offset_mm` | Shared image controls |
+
+**Presets:**
+- **Stippled Portrait** — outlines, dark = small dense circles (0.4–3 mm)
+- **Bold Discs** — spiral-filled discs, dark = big (0.8–6 mm)
+- **Dark Halftone** — small spiral discs packed densely in the darks
+- **Bubble Wrap** — abstract outlines, 1–25 mm
+- **Apollonian** — abstract, touching circles from 45 mm down to 0.4 mm
+- **Concentric Cells** — abstract packing drawn as concentric rings
+
+**Best for:** Photos with clear light/dark areas (Density), bold poster-style images (Size with discs), and abstract backgrounds.
+
+**Tips:**
+- Density mode draws a lot of outlines; match `r_min_mm` to your pen so the smallest circles still read as rings.
+- Size mode with Spiral Disc reaches true blacks; set `ring_spacing_mm` to about 0.8× your pen width.
+- Raise `gap_mm` for a cleaner, airier look; set it to 0 for touching Apollonian packings.
+
+---
+
 ### Circular Scribble
 
 **Algorithm:** Circular Scribble
