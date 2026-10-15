@@ -566,6 +566,7 @@ class _RingWalker:
 
     def __init__(self, geom, tol: float) -> None:
         from shapely.geometry import LineString
+        from shapely.strtree import STRtree
 
         self._tol = tol
         self._rings: list = []
@@ -574,17 +575,25 @@ class _RingWalker:
             for ring in (p.exterior, *p.interiors):
                 if len(ring.coords) >= 4:
                     self._rings.append(LineString(ring.coords))
+        self._tree = STRtree(self._rings)
 
     def _locate(self, pt: tuple[float, float]) -> tuple[int, float] | None:
-        """(ring index, measure along it) for a point on a ring, else None."""
+        """(ring index, measure along it) for a point on a ring, else None.
+
+        The first ring (in ring order) within *tol* wins; the index only
+        skips rings whose bounding box is further than *tol* away.
+        """
         if pt in self._cache:
             return self._cache[pt]
-        from shapely.geometry import Point
+        from shapely.geometry import Point, box
 
         p = Point(pt)
+        t = self._tol
         found = None
-        for i, ring in enumerate(self._rings):
-            if ring.distance(p) <= self._tol:
+        near = box(pt[0] - t, pt[1] - t, pt[0] + t, pt[1] + t)
+        for i in sorted(int(k) for k in self._tree.query(near)):
+            ring = self._rings[i]
+            if ring.distance(p) <= t:
                 found = (i, ring.project(p))
                 break
         self._cache[pt] = found
@@ -657,9 +666,10 @@ def _chain_pieces(
     A closed ring is entered at the point nearest the current end (the ring
     is cut there), an open chain at whichever end costs less.
     """
-    from shapely.geometry import LineString, Point
+    from shapely.geometry import LineString, MultiPoint, Point, box
     from shapely.ops import substring
     from shapely.prepared import prep
+    from shapely.strtree import STRtree
 
     pieces: list[tuple[bool, Polyline]] = [(True, r) for r in rings] + [(False, c) for c in chains]
     if len(pieces) <= 1:
@@ -670,6 +680,20 @@ def _chain_pieces(
     max_walk = _MAX_WALK_SPACINGS * spacing
     walker = _RingWalker(walk_boundary, tol) if walk_boundary is not None else None
     ring_ls = {i: LineString(pl) for i, (closed, pl) in enumerate(pieces) if closed}
+
+    # Every allowed connector is at most `reach` long as the crow flies: a
+    # straight one at most max_connect, a ring walk at most max_walk along
+    # the ring (never shorter than the straight distance, give or take the
+    # 2·tol slack in locating both ends on the ring).  So only pieces with a
+    # connection point within `reach` of the current end can win; an STRtree
+    # over each piece's connection geometry (a ring's line, a chain's two
+    # ends) finds them, and they are scored in the same index order as a
+    # full scan, so ties and the result are unchanged.
+    reach = max(max_connect, max_walk) + 2.0 * tol + 1e-9
+    tree = STRtree([
+        ring_ls[i] if closed else MultiPoint([pl[0], pl[-1]])
+        for i, (closed, pl) in enumerate(pieces)
+    ])
 
     def connector_cost(end: tuple[float, float], pt: tuple[float, float]) -> tuple[float, bool] | None:
         """(cost, walk?) for joining *end* to *pt*, or None if not allowed."""
@@ -683,17 +707,21 @@ def _chain_pieces(
         return None
 
     remaining = list(range(len(pieces)))
+    left = set(remaining)
     out: list[Polyline] = []
     current: Polyline = []
     while remaining:
         if not current:
-            closed, pl = pieces[remaining.pop(0)]
+            first = remaining.pop(0)
+            left.discard(first)
+            closed, pl = pieces[first]
             current = list(pl)
             continue
         end = current[-1]
         best = None
         best_cost = math.inf
-        for idx in remaining:
+        window = box(end[0] - reach, end[1] - reach, end[0] + reach, end[1] + reach)
+        for idx in sorted(k for k in map(int, tree.query(window)) if k in left):
             closed, pl = pieces[idx]
             if closed:
                 ls = ring_ls[idx]
@@ -718,6 +746,7 @@ def _chain_pieces(
         else:
             nxt = list(pl) if pt == pl[0] else list(reversed(pl))
         remaining.remove(idx)
+        left.discard(idx)
         if walk:
             current.extend(walker.path(end, pt) or [])
         current.extend(nxt)
