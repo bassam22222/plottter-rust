@@ -515,6 +515,51 @@ with almost no pen lifts.
 
 ---
 
+## Reaction-Diffusion
+
+**Generator:** Reaction-Diffusion
+
+Simulates the Gray-Scott reaction-diffusion model — two chemicals reacting and diffusing
+on a grid — and traces the resulting Turing patterns (spots, stripes, worms, coral, mazes)
+as contour lines or hatch-filled blobs. Optionally seeded from, or styled by, a source image.
+
+### Parameters
+
+| Parameter | Description |
+|-----------|-------------|
+| `feed`, `kill` | The feed and kill rates that select the pattern regime. The interesting patterns live in a narrow band: coral 0.0545/0.062, mitosis 0.0367/0.0649, worms 0.054/0.063, stripes 0.035/0.060, solitons 0.030/0.062, maze 0.029/0.057 |
+| `diffusion_a`, `diffusion_b` | Diffusion rates (defaults 1.0 and 0.5; keep A faster than B) |
+| `steps` | Simulation steps (100–20000, default 4000). Patterns need a few thousand steps to settle |
+| `resolution` | Grid cells along the long side of the drawing area (64–800, default 256). Larger = finer features, slower |
+| `seed_mode` | Where chemical B starts: Random Spots (`seed_count` of them), Centre, or Noise everywhere |
+| `image_mode` | **Seed**: B starts where the image is dark. **Style Map**: the kill rate follows image brightness by `style_span`, so light and dark areas grow different textures |
+| `render` | **Contours** (`num_levels` iso-lines between 20 % and 80 %), **Hatched Blobs**, or **Outline + Hatch** (`hatch_spacing_mm`, `hatch_angle`) |
+| `simplify_mm`, `smooth_iterations` | Line simplification and Chaikin smoothing of the traced contours |
+| `min_contour_px` | Drop traced loops shorter than this (specks) |
+| `seed` | Random seed |
+
+### Presets
+
+| Preset | Description |
+|--------|-------------|
+| Coral | Branching coral growth, two contour levels |
+| Mitosis Spots | Spots that grow and divide |
+| Worms | Short wriggling worms |
+| Zebra Stripes | Labyrinthine stripes |
+| Solitons | Isolated spots, hatch-filled |
+| Maze | Dense maze, outlines plus hatching |
+| Image Styled | Kill rate follows the loaded image |
+
+### Tips
+
+- Change `feed` and `kill` in steps of 0.001 — the pattern changes character quickly.
+  Use the named presets as starting points.
+- Doubling `resolution` makes features half the physical size and quadruples the time.
+- Contours at 1–2 levels give the cleanest lines; Hatched Blobs are the solid-ink look.
+- The simulation runs in a few seconds at the default size; progress updates as it goes.
+
+---
+
 ## Voronoi / Delaunay
 
 **Generator:** Voronoi / Delaunay
