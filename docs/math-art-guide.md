@@ -458,6 +458,63 @@ Creates tessellated grids (square, hexagonal, or triangular) where each cell con
 
 ---
 
+## Differential Growth
+
+**Generator:** Differential Growth
+
+Grows a loop (or an open line) into organic coral, brain-fold, and walnut-like forms.
+Nodes on the line pull on their neighbours, push away from any other part of the line
+that comes close, and new nodes are injected so the line keeps buckling into the space
+available. The output is one continuous path (plus optional history rings), which plots
+with almost no pen lifts.
+
+### Parameters
+
+| Parameter | Description |
+|-----------|-------------|
+| `seed_shape` | Circle, Square (closed loops) or Line (open stroke) |
+| `seed_radius_mm` | Circle radius, square half-size, or half the line length (2–150, default 15) |
+| `seed_nodes` | Nodes on the starting path (6–500, default 60) |
+| `iterations` | Growth steps (10–3000, default 500) |
+| `spacing_mm` | Edges longer than this split; nodes much closer merge. Sets the detail scale (0.3–20, default 2.0) |
+| `repulsion_radius_mm` | How far apart folds are pushed — the width of the folds (0.5–60, default 6.0) |
+| `attraction` | Spring strength between connected nodes (0–1, default 0.2) |
+| `repulsion` | Push between folds that come close (0–2, default 0.5) |
+| `alignment` | Smoothing toward the neighbours' midpoint. Keep small — it also shrinks loops (0–1, default 0.05) |
+| `max_step_mm` | Largest move per node per iteration (default 0.5) |
+| `jitter_mm` | Brownian wobble that breaks symmetry (default 0.05) |
+| `growth_scheme` | **Uniform** (every edge may split), **Curvature** (bends split more — fronds from fronds), **Image Darkness** (growth where the loaded image is dark) |
+| `growth_rate` | Probability per edge per iteration of injecting a node. Growth compounds: 0.012 over 500 iterations is a blob of ~2,000 nodes, 0.04 over 700 fills an A4 page (default 0.012) |
+| `bounds` | Drawing Area or a centred Circle of `bounds_radius_mm` |
+| `record_every` | Also draw the line as it was every N iterations (nested rings); 0 = final only |
+| `max_nodes` | Growth stops at this many nodes so generation time stays bounded (default 15,000) |
+| `seed` | Random seed |
+
+### Presets
+
+| Preset | Description |
+|--------|-------------|
+| Coral Blob | A circle that buckles into a coral-like blob |
+| Page-Filling Maze | Fast growth until one continuous line packs the whole drawing area |
+| Growth Rings | The outline recorded every 60 iterations — nested outlines around each lobe |
+| Ribbon | An open line that folds into a meandering ribbon |
+| Dense Walnut | Fine spacing and a small repulsion radius: tight, brain-like folds |
+| Curvature Fronds | Growth concentrated in the bends |
+| Image Guided | Growth only where the loaded image is dark — the form fills the subject |
+
+### Tips
+
+- `repulsion_radius_mm` is the single most visible knob: it sets how wide the folds are.
+  Keep it at least 2× `spacing_mm`.
+- Growth is exponential in `growth_rate × iterations`. Double the rate and the form gets
+  much bigger, not twice as big; use `max_nodes` as a safety net.
+- **Image Guided** needs an image loaded in the image source panel. Nodes over light
+  pixels barely move, so the form stays inside the dark areas; position the image with
+  the usual fit / offset controls.
+- The result is a single closed path — run Optimize only if you added history rings.
+
+---
+
 ## Voronoi / Delaunay
 
 **Generator:** Voronoi / Delaunay
