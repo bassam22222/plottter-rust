@@ -200,15 +200,21 @@ def build_contour_hierarchy(
     n = len(sorted_polys)
 
     # Build parent[] array.
-    # For ring i, scan from j = i-1 down to 0 (smallest → largest area).
-    # The first j whose polygon contains a representative point of ring i is
-    # the immediate parent (smallest containing ring).
+    # The immediate parent of ring i is the smallest earlier (larger-area)
+    # ring that contains a representative point of ring i, i.e. the largest
+    # j < i that contains it.  An STRtree narrows the candidates to rings
+    # whose bounding box holds the point; a plain scan over every larger ring
+    # is quadratic and took minutes on a colour-separated layer with
+    # thousands of specks.
+    from shapely.strtree import STRtree
+
+    tree = STRtree(sorted_polys)
     parent: list[int] = [-1] * n
 
     for i in range(1, n):
         rep = sorted_polys[i].representative_point()
-        for j in range(i - 1, -1, -1):
-            if sorted_polys[j].contains(rep):
+        for j in sorted((int(k) for k in tree.query(rep)), reverse=True):
+            if j < i and sorted_polys[j].contains(rep):
                 parent[i] = j
                 break
 
