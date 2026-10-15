@@ -310,6 +310,13 @@ class _MenusMixin:
         self._act_offset.triggered.connect(self._on_offset_layer)
         tools_menu.addAction(self._act_offset)
 
+        self._act_fill = QAction("Fill Closed Paths…", self)
+        self._act_fill.setToolTip(
+            "Fill every closed shape on the selected layer with hatching, a solid zigzag or concentric rings"
+        )
+        self._act_fill.triggered.connect(self._on_fill_layer)
+        tools_menu.addAction(self._act_fill)
+
         tools_menu.addSeparator()
 
         # --- Calibration Plots submenu ---

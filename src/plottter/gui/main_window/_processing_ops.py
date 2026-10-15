@@ -9,7 +9,14 @@ from plottter.models import Layer
 from plottter.models.path import Polyline
 
 from ._brush_dialog import _BrushDialog
-from .workers import _BrushWorker, _OffsetWorker, _OptimizeWorker, _TaperWorker, _WeldWorker
+from .workers import (
+    _BrushWorker,
+    _FillWorker,
+    _OffsetWorker,
+    _OptimizeWorker,
+    _TaperWorker,
+    _WeldWorker,
+)
 
 
 class _ProcessingOpsMixin:
@@ -334,6 +341,82 @@ class _ProcessingOpsMixin:
         worker.finished.connect(on_finished)
         worker.error.connect(on_error)
         self._offset_worker = worker
+        worker.start()
+
+    def _on_fill_layer(self) -> None:
+        """Show the Fill Closed Paths dialog and fill the selected layer's closed shapes."""
+        layer_id = self._controller.active_layer_id
+        layer = self._controller.get_layer(layer_id) if layer_id else None
+        if layer is None:
+            QMessageBox.warning(self, "Fill Closed Paths", "No selected layer. Please select a layer first.")
+            return
+        if not layer.paths:
+            QMessageBox.information(self, "Fill Closed Paths", "Selected layer has no paths.")
+            return
+
+        from plottter.gui.dialogs.fill_dialog import FillSettingsDialog
+
+        paths = list(layer.paths)
+        dlg = FillSettingsDialog(paths, parent=self)
+        if dlg.exec() != FillSettingsDialog.DialogCode.Accepted:
+            return
+
+        params = dlg.get_params()
+        output = dlg.get_output_mode()
+        layer_name, layer_color = layer.name, layer.color
+        progress = QProgressDialog(
+            f"Filling closed paths in '{layer_name}'…", "Cancel", 0, 100, self
+        )
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        progress.show()
+
+        worker = _FillWorker(paths=paths, params=params, parent=self)
+
+        def on_progress(value: int) -> None:
+            progress.setValue(value)
+
+        def on_finished(fills: list) -> None:
+            progress.close()
+            worker.deleteLater()
+            if not fills:
+                self.statusBar().showMessage(
+                    "No fill produced — the closed shapes may be narrower than the spacing.",
+                    5000,
+                )
+                return
+            if output == "new_layer":
+                self._controller.add_layer(
+                    Layer(name=f"{layer_name} fill", color=layer_color, paths=fills)
+                )
+            elif output == "replace":
+                from plottter.processing.fill import split_closed_paths
+
+                _, open_paths = split_closed_paths(paths, params["close_tol_mm"])
+                self._controller.set_layer_paths(
+                    layer_id, open_paths + fills, "Fill Closed Paths"
+                )
+            else:
+                self._controller.set_layer_paths(layer_id, paths + fills, "Fill Closed Paths")
+            self.statusBar().showMessage(
+                f"Fill added: {len(fills)} fill path(s) ({params['style']}).", 5000
+            )
+
+        def on_error(msg: str) -> None:
+            progress.close()
+            QMessageBox.critical(self, "Fill Closed Paths — Error", msg)
+            worker.deleteLater()
+
+        def on_fill_cancelled() -> None:
+            progress.close()
+            self.statusBar().showMessage("Fill cancelled.", 3000)
+            worker.deleteLater()
+
+        worker.progress.connect(on_progress)
+        worker.finished.connect(on_finished)
+        worker.error.connect(on_error)
+        worker.cancelled.connect(on_fill_cancelled)
+        progress.canceled.connect(worker.cancel)
+        self._fill_worker = worker
         worker.start()
 
     def _on_calibration_plot(self, plot_type: str) -> None:

@@ -448,3 +448,43 @@ class _OffsetWorker(QThread):
             self.finished.emit(result)
         except Exception as exc:  # noqa: BLE001
             self.error.emit(str(exc))
+
+
+class _FillWorker(QThread):
+    """QThread that runs fill_closed_paths on a layer's paths."""
+
+    finished = pyqtSignal(list)  # (fill_lines,)
+    progress = pyqtSignal(int)  # 0-100
+    error = pyqtSignal(str)
+    cancelled = pyqtSignal()
+
+    def __init__(
+        self,
+        paths: list[Polyline],
+        params: dict,
+        parent=None,
+    ) -> None:
+        super().__init__(parent)
+        self._paths = paths
+        self._params = params
+        self._cancelled = False
+
+    def cancel(self) -> None:
+        self._cancelled = True
+
+    def run(self) -> None:
+        try:
+            from plottter.processing.fill import fill_closed_paths
+
+            fills = fill_closed_paths(
+                self._paths,
+                **self._params,
+                progress_callback=self.progress.emit,
+                cancelled=lambda: self._cancelled,
+            )
+            if self._cancelled:
+                self.cancelled.emit()
+            else:
+                self.finished.emit(fills)
+        except Exception as exc:  # noqa: BLE001
+            self.error.emit(str(exc))

@@ -161,6 +161,23 @@ Join enabled on appropriate inputs, additionally ≥30% on top).
 
 **Tools › Offset Paths** — generates parallel offset curves at a specified distance from the original paths. Use this for multi-pen-width effects, outline doubling, or creating inset/outset decorations. Configure the number of copies, which side(s), and the join style (round, mitre, or bevel).
 
+**Tools › Fill Closed Paths…** — fills every closed shape on the selected layer: text outlines (System Font), drawn shapes, map buildings and water — anything whose path ends where it starts. It uses the same fills as the Contour generator's Line Art mode:
+
+| Style | Result |
+|-------|--------|
+| Solid | Dense horizontal lines |
+| Solid (Adaptive) | A ring that follows each shape's edge, then one continuous zigzag — looks solid with far fewer pen lifts. *Perimeter rings* sets how many edge rings (1 gives a crisp edge, 0 is a bare zigzag) |
+| Hatching / Cross-hatch | Visible line texture at the chosen angle |
+| Concentric | Inward copies of the outline |
+
+Shapes inside shapes are handled the way a font does it: a ring inside a filled shape is a hole (the counters of "B", "8", "o" stay empty), and a ring inside that hole is filled again. Open paths are never filled and stay on the layer as they are.
+
+- **Spacing** — distance between fill lines. Set it to roughly your pen's line width for a solid look; larger values give visible hatching.
+- **Close gaps up to** — a path counts as closed when its start and end are at most this far apart (default 0.05 mm). Raise it for hand-drawn loops that don't quite meet.
+- **Output** — *Add fill to layer* keeps everything and adds the fill; *Replace outlines with fill* removes the closed outlines (open paths stay); *Put fill on a new layer* leaves the layer alone and creates "‹name› fill" in the same colour, so you can draw the fill with a different pen (or skip it) at plot time.
+
+The result is undoable. Fill *before* optimizing: Optimize merges nearby path ends, which can join a closed outline onto its neighbour so it no longer counts as closed. Fill adds many paths, so run **Tools › Optimize Current Layer** afterwards.
+
 ---
 
 ## Mask Painting Tips
