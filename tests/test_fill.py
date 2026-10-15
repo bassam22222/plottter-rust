@@ -250,3 +250,27 @@ class TestFillClosedPaths:
         partial = fill_closed_paths(shapes, "Hatching", 1.0, 0.0, cancelled=cancelled)
         full = fill_closed_paths(shapes, "Hatching", 1.0, 0.0)
         assert 0 < len(partial) < len(full)
+
+
+# ---------------------------------------------------------------------------
+# Regressions found while validating Fill Closed Paths (2026-10-15)
+# ---------------------------------------------------------------------------
+
+
+class TestConcentricHoles:
+    def test_rings_follow_the_hole_too(self):
+        """A frame's concentric fill has rings around the hole, one spacing
+        out from it, not only inward copies of the outer edge."""
+        outer, hole = _sq(0, 0, 70, 50), _sq(12, 10, 58, 40)
+        rings = fill_polygon(outer, [hole], "Concentric", 1.0)
+        first_round_hole = [r for r in rings if _bounds(r) == pytest.approx((11, 9, 59, 41), abs=0.05)]
+        assert first_round_hole, "expected a ring 1 spacing outside the hole"
+
+    def test_letter_counter_gets_rings(self):
+        """An 'o'-like ring: rings both inside the outer edge and around the
+        counter, so both edges of the stroke are traced."""
+        outer, counter = _sq(0, 0, 20, 20), _sq(6, 6, 14, 14)
+        rings = fill_polygon(outer, [counter], "Concentric", 1.0)
+        around_counter = [r for r in rings if _bounds(r)[0] > 4.5 and _bounds(r)[2] < 15.5]
+        assert around_counter
+        assert _points_strictly_inside(rings, 6.0, 6.0, 14.0, 14.0) == []

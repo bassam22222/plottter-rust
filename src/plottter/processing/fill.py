@@ -392,7 +392,8 @@ def fill_polygon_concentric(
     """Fill a polygon with progressively inward offset contours (concentric).
 
     Uses Shapely buffer(-offset) to compute inward offsets until the shape
-    collapses.  Each offset ring is added as a separate Polyline.
+    collapses.  Each ring of each offset — around the outside and around
+    every hole — is added as a separate closed Polyline.
 
     Parameters
     ----------
@@ -428,23 +429,10 @@ def fill_polygon_concentric(
         if shrunk.is_empty:
             break
 
-        # Collect all exterior rings from the shrunk geometry
-        polys = []
-        if shrunk.geom_type == "Polygon":
-            polys = [shrunk]
-        elif shrunk.geom_type == "MultiPolygon":
-            polys = list(shrunk.geoms)
-        elif shrunk.geom_type == "GeometryCollection":
-            polys = [g for g in shrunk.geoms if g.geom_type == "Polygon"]
-
-        for p in polys:
-            coords = list(p.exterior.coords)
-            if len(coords) >= 2:
-                poly_line: Polyline = [(float(c[0]), float(c[1])) for c in coords]
-                # Close if not already closed
-                if poly_line[0] != poly_line[-1]:
-                    poly_line.append(poly_line[0])
-                result.append(poly_line)
+        # Every ring of the offset shape: its outer edge *and* the edges
+        # around its holes, so a frame or a letter with a counter gets rings
+        # following both sides, not just the outside.
+        result.extend(_rings_of(shrunk))
 
         offset += spacing_mm
 
