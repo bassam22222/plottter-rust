@@ -284,6 +284,24 @@ the pen before locking it into the holder:
 Buttons disable themselves during a plot job (and during another in-flight manual command)
 so you can't queue conflicting commands.
 
+### Estimated plot time
+
+Above the **Plot Now** button the dialog shows an estimate of how long the selected
+layers will take at the current speed and pen settings. It updates a moment after
+any change to the drawing/travel speed, constant-speed mode, pen positions, pen
+delays, the model, or the layer scope.
+
+The first figure (marked ≈) is an instant model of the AxiDraw motion planner —
+acceleration, cornering slow-downs, and servo raise/lower times — and comes with a
+breakdown of drawing time, pen-up travel, and pen lifts. When pyaxidraw is installed
+the number is then refined by pyaxidraw's own preview-mode simulation, which runs
+the real planner without touching the device (about a second per 100k points). On
+typical drawings the two agree within a few percent.
+
+If the simulation reports that part of the plot lies outside the selected model's
+physical range, a ⚠ line appears: the plot would be clipped, so check **Model** and
+**Plot bed size** before plotting.
+
 ### Plot scope
 
 The AxiDraw dialog always plots all visible layers as a single combined SVG job. To plot

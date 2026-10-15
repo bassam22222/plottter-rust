@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from PyQt6.QtCore import QMutex, QSettings, Qt, QThread, QWaitCondition, pyqtSignal
+from PyQt6.QtCore import QMutex, QSettings, Qt, QThread, QTimer, QWaitCondition, pyqtSignal
 from PyQt6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QButtonGroup,
@@ -215,6 +215,50 @@ def _make_color_swatch(color_hex: str, size: int = 48) -> QPixmap:
 # Main dialog
 # ---------------------------------------------------------------------------
 
+class _EstimateWorker(QThread):
+    """Estimate the plot time off the GUI thread.
+
+    Emits ``model_ready`` almost immediately with the analytic estimate, then
+    ``simulation_ready`` with pyaxidraw's preview-mode figure when pyaxidraw
+    is installed (that one runs the real planner, ~1 s per 100k points).
+    Works on copies of the layer paths so the project is never touched from
+    this thread.
+    """
+
+    model_ready = pyqtSignal(object)
+    simulation_ready = pyqtSignal(object)
+
+    def __init__(self, canvas, layers: list, settings: dict, parent=None):
+        super().__init__(parent)
+        self.setObjectName("AxiDrawEstimateWorker")
+        self._canvas = canvas
+        self._layers = [
+            (lyr.name, lyr.color, [list(p) for p in lyr.paths]) for lyr in layers
+        ]
+        self._settings = dict(settings)
+
+    def run(self) -> None:
+        from plottter.export.plot_estimate import estimate_plot_time, simulate_plot_time
+
+        try:
+            model = estimate_plot_time([paths for _, _, paths in self._layers], self._settings)
+            self.model_ready.emit(model)
+        except Exception:  # noqa: BLE001 — an estimate must never break the dialog
+            return
+        try:
+            from plottter.export.axidraw import project_to_svg_string
+            from plottter.models import Layer, Project
+
+            proj = Project(name="estimate", canvas=self._canvas)
+            for name, color, paths in self._layers:
+                proj.add_layer(Layer(name=name, color=color, paths=paths))
+            sim = simulate_plot_time(project_to_svg_string(proj, None, self._settings), self._settings)
+            if sim is not None:
+                self.simulation_ready.emit(sim)
+        except Exception:  # noqa: BLE001
+            return
+
+
 class AxiDrawDialog(QDialog):
     """Settings dialog and plot launcher for the AxiDraw plotter."""
 
@@ -291,6 +335,30 @@ class AxiDrawDialog(QDialog):
         self._update_layer_summary()
         self._resolve_transport()
         self._check_availability()
+
+        # Live plot-time estimate: any change to what is plotted or how fast
+        # restarts a short debounce, then an _EstimateWorker runs the model and
+        # (if pyaxidraw is installed) the preview simulation.
+        self._estimate_worker: _EstimateWorker | None = None
+        self._estimate_gen = 0           # bumps per run so stale results are dropped
+        self._estimate_pending = False   # a change arrived while a worker was busy
+        self._estimate_model = None      # last analytic estimate (for the breakdown)
+        self._estimate_timer = QTimer(self)
+        self._estimate_timer.setSingleShot(True)
+        self._estimate_timer.setInterval(350)
+        self._estimate_timer.timeout.connect(self._run_estimate)
+        for spin in (
+            self._speed_pendown, self._speed_penup,
+            self._pen_pos_down, self._pen_pos_up,
+            self._pen_delay_down, self._pen_delay_up,
+        ):
+            spin.valueChanged.connect(self._schedule_estimate)
+        self._const_speed.toggled.connect(self._schedule_estimate)
+        self._model_combo.currentIndexChanged.connect(self._schedule_estimate)
+        self._scope_all_radio.toggled.connect(self._schedule_estimate)
+        self._scope_single_radio.toggled.connect(self._schedule_estimate)
+        self._layer_combo.currentIndexChanged.connect(self._schedule_estimate)
+        self._schedule_estimate()
 
     # ------------------------------------------------------------------
     # UI construction
@@ -625,6 +693,19 @@ class AxiDrawDialog(QDialog):
         ]
 
         form_root.addStretch()
+
+        # --- Plot-time estimate (outside the scroll area so it's always visible) ---
+        self._estimate_label = QLabel("")
+        self._estimate_label.setWordWrap(True)
+        self._estimate_label.setStyleSheet("font-size: 11px;")
+        self._estimate_label.setToolTip(
+            "Estimated wall-clock plot time for the selected layers at the speed "
+            "and pen settings above. The first figure is an instant model of the "
+            "AxiDraw motion planner (acceleration, cornering, servo timing); when "
+            "pyaxidraw is installed it is then refined by pyaxidraw's own "
+            "preview-mode simulation."
+        )
+        root.addWidget(self._estimate_label)
 
         # --- Progress ---
         self._progress_bar = QProgressBar()
@@ -1246,6 +1327,91 @@ class AxiDrawDialog(QDialog):
             self._set_plot_ui_state("idle")
             self._check_availability()
 
+    # ------------------------------------------------------------------
+    # Plot-time estimate
+    # ------------------------------------------------------------------
+
+    def _schedule_estimate(self, *_args) -> None:
+        """Debounce: (re)start the timer; the estimate runs when input settles."""
+        timer = getattr(self, "_estimate_timer", None)
+        if timer is not None:
+            timer.start()
+
+    def _run_estimate(self) -> None:
+        layers = [lyr for lyr in self._layers_to_plot() if lyr.paths]
+        self._estimate_gen += 1
+        if not layers:
+            self._estimate_model = None
+            self._estimate_label.setText("")
+            return
+        if self._estimate_worker is not None and self._estimate_worker.isRunning():
+            # Let the running worker finish (pyaxidraw can't be interrupted);
+            # its results are stale now and will be dropped, then we re-run.
+            self._estimate_pending = True
+            return
+        gen = self._estimate_gen
+        # No Qt parent: a parented QThread still running when the dialog is
+        # destroyed (tests, or a close while pyaxidraw simulates) would abort
+        # the process. Unparented, it finishes on its own; the slots below
+        # tolerate the dialog being gone and the worker deletes itself.
+        worker = _EstimateWorker(self._project.canvas, layers, self._build_settings())
+        worker.model_ready.connect(lambda est, g=gen: self._on_estimate(est, g))
+        worker.simulation_ready.connect(lambda est, g=gen: self._on_estimate(est, g))
+        worker.finished.connect(lambda w=worker: self._on_estimate_worker_finished(w))
+        self._estimate_worker = worker
+        worker.start()
+
+    def _on_estimate_worker_finished(self, worker) -> None:
+        worker.deleteLater()
+        try:
+            if self._estimate_worker is worker:
+                self._estimate_worker = None
+            if self._estimate_pending:
+                self._estimate_pending = False
+                self._run_estimate()
+        except RuntimeError:  # dialog already deleted
+            pass
+
+    def _on_estimate(self, est, gen: int) -> None:
+        """Show an estimate unless the settings changed since it was started."""
+        try:
+            if gen != self._estimate_gen:
+                return
+            self._show_estimate(est)
+        except RuntimeError:  # dialog already deleted while the worker ran
+            pass
+
+    def _show_estimate(self, est) -> None:
+        from plottter.export.plot_estimate import format_duration as fd
+
+        if est.source == "model":
+            self._estimate_model = est
+            headline = f"Estimated plot time: ≈ {fd(est.seconds)}"
+            if self._simulation_available():
+                headline += "  (refining with pyaxidraw simulation…)"
+        else:
+            headline = f"Estimated plot time: {fd(est.seconds)}  (pyaxidraw simulation)"
+            if est.clipped:
+                headline += (
+                    "\n⚠ Part of the plot lies outside this AxiDraw model's range "
+                    "and would be clipped — check Model and Plot bed size."
+                )
+        model = self._estimate_model
+        breakdown = ""
+        if model is not None:
+            breakdown = (
+                f"\nDrawing {fd(model.draw_seconds)} · travel {fd(model.travel_seconds)} · "
+                f"{model.lifts:,} pen lifts {fd(model.pen_seconds)}  —  "
+                f"{model.draw_mm / 1000:.1f} m of ink, {model.travel_mm / 1000:.1f} m of travel"
+            )
+        self._estimate_label.setText(headline + breakdown)
+
+    @staticmethod
+    def _simulation_available() -> bool:
+        import importlib.util
+
+        return importlib.util.find_spec("pyaxidraw") is not None
+
     def closeEvent(self, event) -> None:  # type: ignore[override]
         worker = self._worker
         if worker is not None and worker.isRunning():
@@ -1254,4 +1420,7 @@ class AxiDrawDialog(QDialog):
             elif isinstance(worker, _PlotWorker):
                 worker.pause()  # stop the plot cleanly before closing
             worker.wait(3000)
+        est_worker = getattr(self, "_estimate_worker", None)
+        if est_worker is not None and est_worker.isRunning():
+            est_worker.wait(10000)
         super().closeEvent(event)
