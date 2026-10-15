@@ -257,6 +257,27 @@ class TestFillClosedPaths:
 # ---------------------------------------------------------------------------
 
 
+def _chords(outer, holes, lines, spacing, angle, rings):
+    """Off-angle segments whose midpoint is far from the shape's edge — a
+    straight line cutting across the fill instead of following an edge."""
+    from shapely.geometry import Point
+
+    boundary = Polygon(outer, holes).boundary
+    found = []
+    for line in lines:
+        for a, b in zip(line, line[1:]):
+            if math.dist(a, b) <= 1.5 * spacing:
+                continue
+            ang = math.degrees(math.atan2(b[1] - a[1], b[0] - a[0])) % 180.0
+            off = abs(ang - angle % 180.0)
+            if min(off, 180.0 - off) <= 5.0:
+                continue  # a fill row
+            mid = Point((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+            if boundary.distance(mid) > (rings + 1) * spacing:
+                found.append((a, b))
+    return found
+
+
 class TestConcentricHoles:
     def test_rings_follow_the_hole_too(self):
         """A frame's concentric fill has rings around the hole, one spacing
@@ -274,3 +295,30 @@ class TestConcentricHoles:
         around_counter = [r for r in rings if _bounds(r)[0] > 4.5 and _bounds(r)[2] < 15.5]
         assert around_counter
         assert _points_strictly_inside(rings, 6.0, 6.0, 14.0, 14.0) == []
+
+
+class TestAdaptiveNoChords:
+    @pytest.mark.parametrize("rings", [0, 1, 2])
+    @pytest.mark.parametrize("angle", [0.0, 45.0, 30.0])
+    def test_frame_with_hole_has_no_cross_fill_chords(self, rings, angle):
+        """Zigzag row connectors may follow an edge but must not cut across
+        the band of a frame from the hole's corner to the far side."""
+        outer, hole = _sq(0, 0, 70, 50), _sq(12, 10, 58, 40)
+        lines = fill_polygon(outer, [hole], "Solid (Adaptive)", 1.0, angle, rings)
+        assert _chords(outer, [hole], lines, 1.0, angle, rings) == []
+
+    def test_notched_shape_has_no_cross_fill_chords(self):
+        """A U shape: rows on either side of the notch must not be joined by a
+        line across the notch's open end region inside the ink."""
+        u = [(0, 0), (40, 0), (40, 40), (28, 40), (28, 12), (12, 12), (12, 40), (0, 40), (0, 0)]
+        lines = fill_polygon(u, [], "Solid (Adaptive)", 1.0, 45.0, 1)
+        assert _chords(u, [], lines, 1.0, 45.0, 1) == []
+
+    @pytest.mark.parametrize("angle", [0.0, 30.0, 45.0, 90.0])
+    def test_plain_rectangle_core_is_still_one_zigzag(self, angle):
+        """Edge-following connectors still chain a simple block's rows into
+        one continuous zigzag."""
+        from plottter.processing.fill import _zigzag_fill
+
+        block = Polygon(_sq(0, 0, 40, 20))
+        assert len(_zigzag_fill(block.buffer(-0.5), block, 0.5, angle)) == 1

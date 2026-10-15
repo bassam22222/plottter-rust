@@ -77,6 +77,14 @@ _MAX_CONNECT_SPACINGS = 3.0
 #: Retracing a ring further than this reads as a darker edge on paper.
 _MAX_WALK_SPACINGS = 10.0
 
+#: A zigzag row connector must stay within this many spacings of the filled
+#: area's edge.  Connectors that follow an edge pass at any length; one that
+#: cuts across the fill (e.g. from a hole's corner to the far side of a
+#: frame) does not.  An edge-following connector can sit up to ~1.4 spacings
+#: off the edge where it cuts a corner (it ends one row further on, on the
+#: adjacent edge), hence 2 rather than 1.
+_ROW_CONNECT_HUG = 2.0
+
 
 # ----------------------------------------------------------------------
 # Per-layer API
@@ -724,11 +732,15 @@ def _zigzag_fill(core, container, spacing: float, angle_deg: float) -> list[Poly
     A row's segment continues the path of a previous-row segment when the
     connector from that path's end to the segment's nearer end lies inside
     *container* (the un-offset shape, so a connector may cross the perimeter
-    band but never leave the ink).  Neither span overlap nor connector
-    length is required: on a thin diagonal stroke consecutive rows shift
-    sideways by more than their own width, and along an edge that runs
-    nearly parallel to the rows the next row's end can be far away.  The
-    inside test alone is what stops bridging a gap.
+    band but never leave the ink) and within ``_ROW_CONNECT_HUG`` spacings
+    of *core*'s edge.  Neither span overlap nor connector length is
+    required: on a thin diagonal stroke consecutive rows shift sideways by
+    more than their own width, and along an edge that runs nearly parallel
+    to the rows the next row's end can be far away — such connectors run
+    along the edge.  The inside test stops bridging a gap; the edge test
+    stops a connector cutting across the fill, which in a shape with a hole
+    or a notch can join a row end to a segment on the far side (a visible
+    off-angle chord through the hatching).
     """
     from shapely import affinity
     from shapely.geometry import LineString
@@ -748,6 +760,7 @@ def _zigzag_fill(core, container, spacing: float, angle_deg: float) -> list[Poly
     # spacing keeps those connectors (a 25 µm excursion at 0.5 mm is nothing)
     # without letting one cross a real gap.
     inside = prep(cont_r.buffer(_CONTAIN_TOL * spacing))
+    near_edge = prep(core_r.boundary.buffer(_ROW_CONNECT_HUG * spacing))
 
     min_x, min_y, max_x, max_y = core_r.bounds
 
@@ -796,7 +809,8 @@ def _zigzag_fill(core, container, spacing: float, angle_deg: float) -> list[Poly
                 k, start = best
                 ex, ey, _, _, idx = open_prev[k]
                 first, last = ((lo, y), (hi, y)) if start == "lo" else ((hi, y), (lo, y))
-                if inside.covers(LineString([(ex, ey), first])):
+                connector = LineString([(ex, ey), first])
+                if inside.covers(connector) and near_edge.covers(connector):
                     used.add(k)
                     chains[idx].extend([first, last])
                     open_now.append((last[0], last[1], lo, hi, idx))
