@@ -121,19 +121,39 @@ def _hatch_polygon(
     return polylines
 
 
-def _render_attribution(canvas: "Canvas") -> "list[Polyline]":
+_TERRAIN_USER_AGENT = "Plottter/0.1 (pen-plotter art; https://github.com/pywkt/plottter)"
+_CONTOUR_COLOR = "#8B6B4A"
+_CONTOUR_INDEX_COLOR = "#5A3E24"
+
+
+def _render_attribution(canvas: "Canvas", terrain: bool = False) -> "list[Polyline]":
     """Render '© OpenStreetMap contributors' in the bottom margin.
 
-    Places a single line of Hershey Simplex text (~3 mm cap height) centred
+    Places a line of Hershey Simplex text (~3 mm cap height) centred
     horizontally in the canvas and vertically within the bottom margin strip
-    (between the drawing-area bottom edge and the canvas edge).
+    (between the drawing-area bottom edge and the canvas edge).  With
+    *terrain* a second, smaller line credits the elevation tiles (required by
+    their providers) and both lines are stacked in the margin.
 
     Returns a list of polylines in canvas mm coordinates.
     """
+    osm_text = "\xa9 OpenStreetMap contributors"  # © = U+00A9 (falls back to ?)
+    if not terrain:
+        return _render_text_line(canvas, osm_text, 3.0, 0.0)
+    from plottter.osm.terrain import ATTRIBUTION as _TERRAIN_ATTRIBUTION
+
+    return (
+        _render_text_line(canvas, osm_text, 2.2, -1.6)
+        + _render_text_line(canvas, _TERRAIN_ATTRIBUTION, 1.8, 1.6)
+    )
+
+
+def _render_text_line(
+    canvas: "Canvas", text: str, font_size_mm: float, dy_mm: float
+) -> "list[Polyline]":
+    """One centred Hershey Simplex line in the bottom margin, shifted by *dy_mm*."""
     from plottter.generators._hershey import CAP_HEIGHT, glyph_strokes
 
-    text = "\xa9 OpenStreetMap contributors"  # © = U+00A9 (falls back to ?)
-    font_size_mm = 3.0
     scale = font_size_mm / CAP_HEIGHT
 
     # Measure total text width in mm.
@@ -149,7 +169,7 @@ def _render_attribution(canvas: "Canvas") -> "list[Polyline]":
     # Bottom margin centre Y (canvas y is downward)
     margin_cy = (bottom_da + canvas.height_mm) / 2.0
     # Baseline sits below the top of the cap: shift down by half cap height.
-    baseline_y = margin_cy + font_size_mm / 2.0
+    baseline_y = margin_cy + font_size_mm / 2.0 + dy_mm
 
     pen_x = cx - text_width / 2.0
     paths: list[Polyline] = []
@@ -255,6 +275,53 @@ class MapGenerator(Generator):
                 label="Include Coastline",
                 default=True,
                 description="Draw coastline ways (useful for coastal locations).",
+            ),
+            BoolParam(
+                name="include_contours",
+                label="Elevation Contours",
+                default=False,
+                description=(
+                    "Add topographic contour lines from Mapzen/AWS Terrain Tiles "
+                    "(no key needed; tiles are cached). Drawn under roads and water."
+                ),
+            ),
+            FloatParam(
+                name="contour_interval_m",
+                label="Contour Interval (m)",
+                min=1.0,
+                max=500.0,
+                step=1.0,
+                default=10.0,
+                visible_when={"include_contours": [True]},
+                description="Height difference between contour lines, in metres.",
+            ),
+            IntParam(
+                name="contour_index_every",
+                label="Index Contour Every N",
+                min=0,
+                max=10,
+                step=1,
+                default=5,
+                visible_when={"include_contours": [True]},
+                description="Every Nth contour goes to a separate 'Contours (index)' layer for a heavier pen. 0 = off.",
+            ),
+            IntParam(
+                name="contour_smooth",
+                label="Contour Smoothing",
+                min=0,
+                max=5,
+                step=1,
+                default=2,
+                visible_when={"include_contours": [True]},
+                description="Chaikin smoothing passes on the traced contours.",
+            ),
+            ChoiceParam(
+                name="terrain_detail",
+                label="Terrain Detail",
+                choices=["Low", "Medium", "High"],
+                default="Medium",
+                visible_when={"include_contours": [True]},
+                description="Elevation tile budget: Low 9 tiles, Medium 25, High 64 (finer contours, more download).",
             ),
             ChoiceParam(
                 name="area_fill",
@@ -771,6 +838,20 @@ class MapGenerator(Generator):
                 progress_callback(40 + int(60 * processed / n_cats))
 
         # ------------------------------------------------------------------ #
+        # Elevation contours (terrain tiles) — emitted before the line
+        # categories so roads and water draw on top of them.
+        # ------------------------------------------------------------------ #
+        if params.get("include_contours", False):
+            if cancelled_callback is not None and cancelled_callback():
+                return specs
+            specs.extend(
+                self._contour_layers(
+                    params, map_data, transform, bbox_rect, simplify_mm, min_feature_mm,
+                    progress_callback, cancelled_callback,
+                )
+            )
+
+        # ------------------------------------------------------------------ #
         # Line categories (waterways, roads, rail, coastline).
         # ------------------------------------------------------------------ #
         for cat_id, enabled, display_name in line_config:
@@ -943,12 +1024,69 @@ class MapGenerator(Generator):
         # ------------------------------------------------------------------ #
         include_attribution: bool = params.get("include_attribution", True)
         if include_attribution:
-            attr_paths = _render_attribution(canvas)
+            attr_paths = _render_attribution(
+                canvas, terrain=bool(params.get("include_contours", False))
+            )
             if attr_paths:
                 specs.append(
                     LayerSpec(name="Attribution", color="#000000", paths=attr_paths)
                 )
 
+        return specs
+
+    @staticmethod
+    def _contour_layers(
+        params: dict[str, Any],
+        map_data: Any,
+        transform: Any,
+        bbox_rect: tuple[float, float, float, float],
+        simplify_mm: float,
+        min_feature_mm: float,
+        progress_callback: Any,
+        cancelled_callback: Any,
+    ) -> list[LayerSpec]:
+        """Fetch terrain tiles for the map's data extent and trace contours.
+
+        Contours go through the same FitTransform as the OSM layers, so they
+        register exactly and follow the user's pan/zoom.  Every Nth level
+        (``contour_index_every``) is split into a separate index layer.
+        """
+        from plottter.osm import terrain as _terrain
+
+        detail = str(params.get("terrain_detail", "Medium"))
+        grid = _terrain.fetch_elevation(
+            tuple(map_data.bbox),
+            user_agent=_TERRAIN_USER_AGENT,
+            max_tiles=_terrain.DETAIL_BUDGET.get(detail, _terrain.DETAIL_BUDGET["Medium"]),
+            download=_terrain.download_tile,
+            progress_callback=(lambda p: progress_callback(40 + int(p * 0.15))) if progress_callback else None,
+            cancelled_callback=cancelled_callback,
+        )
+        if grid is None:
+            return []
+        levels = _terrain.contour_lines(
+            grid,
+            float(params.get("contour_interval_m", 10.0)),
+            transform,
+            bbox_rect,
+            min_len_mm=max(min_feature_mm, 3.0),
+            simplify_mm=simplify_mm,
+            smooth_iterations=int(params.get("contour_smooth", 2)),
+            progress_callback=(lambda p: progress_callback(55 + int(p * 0.15))) if progress_callback else None,
+            cancelled_callback=cancelled_callback,
+        )
+        index_every = int(params.get("contour_index_every", 5))
+        interval = float(params.get("contour_interval_m", 10.0))
+        regular: list[Polyline] = []
+        index: list[Polyline] = []
+        for level, polylines in levels:
+            is_index = index_every > 0 and abs(round(level / interval)) % index_every == 0
+            (index if is_index else regular).extend(polylines)
+        specs: list[LayerSpec] = []
+        if regular:
+            specs.append(LayerSpec(name="Contours", color=_CONTOUR_COLOR, paths=regular))
+        if index:
+            specs.append(LayerSpec(name="Contours (index)", color=_CONTOUR_INDEX_COLOR, paths=index))
         return specs
 
     def generate(

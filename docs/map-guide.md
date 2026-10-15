@@ -224,6 +224,29 @@ gives a double-stroke "transit map" emphasis effect.
 
 ---
 
+## Elevation Contours
+
+Tick **Elevation Contours** to add topographic contour lines under the roads and water.
+Heights come from the free [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/)
+(Mapzen "terrarium" PNGs — SRTM, USGS 3DEP, EU-DEM and other sources). No API key is
+needed. Tiles are downloaded the first time you generate with contours on and cached under
+`~/.plottter/maps/terrain/`, so regenerating or re-positioning the map is instant afterwards.
+
+| Parameter | Description |
+|-----------|-------------|
+| `contour_interval_m` | Height between contour lines in metres (default 10). Use 2–5 m for flat cities, 20–50 m for mountains |
+| `contour_index_every` | Every Nth contour goes to a separate **Contours (index)** layer so you can plot it with a heavier pen (default 5; 0 = off) |
+| `contour_smooth` | Chaikin smoothing passes (default 2) |
+| `terrain_detail` | Tile budget: Low (9 tiles), Medium (25), High (64). Higher = finer contours and a bigger download |
+
+Contours are projected through the same transform as every other map layer, so they
+register exactly and follow pan/zoom. They cover the whole fetched data extent, not just
+the visible crop. The attribution layer gains a second line crediting the terrain tiles —
+their licences require it, so keep it on for anything you publish.
+
+If the download fails (no network, S3 unreachable) generation stops with an error; untick
+the option to plot the map without contours.
+
 ## Area Fill
 
 Area categories (Water, Parks, Buildings) are outlines by default. Change **Area Fill**
