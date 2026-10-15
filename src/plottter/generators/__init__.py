@@ -52,6 +52,7 @@ def _import_builtin_generators() -> None:
     from plottter.generators import space_filling_curve as _space_filling_curve  # noqa: F401
     from plottter.generators import circle_packing as _circle_packing  # noqa: F401
     from plottter.generators import noise_ridgeline as _noise_ridgeline  # noqa: F401
+    from plottter.generators import space_colonization as _space_colonization  # noqa: F401
     from plottter.generators.halftone import HalftoneGenerator  # noqa: F401
     from plottter.generators.triangulated_hatch import MosaicHatchGenerator  # noqa: F401
     from plottter.generators.spiral import SpiralGenerator  # noqa: F401

@@ -598,6 +598,44 @@ Image Heightmap
 
 ---
 
+## Space Colonization
+
+**Generator:** Space Colonization
+
+Grows branching structures — trees, root systems, leaf veins, lightning — toward a cloud
+of attractor points (Runions, Lane & Prusinkiewicz 2007). Each step, every attractor pulls
+its nearest branch node; nodes grow toward the mean pull; attractors that are reached
+disappear. Each branch comes out as one polyline from branch point to tip, optionally
+thickened toward the trunk with parallel strokes.
+
+### Parameters
+
+| Parameter | Description |
+|-----------|-------------|
+| `region` | Where attractors lie: **Crown Ellipse**, **Rectangle**, **Circle** (sized by `region_width_pct` / `region_height_pct`, anchored next to the root), or **Image Darkness** (sampled from the loaded image's dark pixels) |
+| `attractors` | Number of attractor points — more means denser branching |
+| `root_position`, `roots` | Bottom Centre, Bottom Spread (several trunks), Top Centre (roots, lightning), Centre |
+| `segment_mm` | Growth step; sets the branch resolution |
+| `influence_mm` | How far an attractor can pull a node |
+| `kill_mm` | Attractors this close to a node are consumed — smaller gives finer, denser twigs |
+| `tropism` | Constant pull: negative toward the top of the page (trees), positive downward (roots) |
+| `thickness`, `tip_width_mm`, `max_width_mm`, `stroke_spacing_mm` | Pipe-model branch widths drawn as parallel strokes |
+| `smooth_iterations` | Chaikin smoothing of each branch |
+| `max_nodes`, `seed` | Runtime cap and random seed |
+
+### Presets
+
+Oak · Poplar · Root System · Lightning · Veins · Thick Trunk · Image Fill
+
+### Tips
+
+- `kill_mm` relative to `segment_mm` is the main texture control: a kill radius of about
+  two segments gives twiggy detail; ten segments gives sparse bolts.
+- The number of pen lifts equals the number of branches, so run Optimize for dense veins.
+- With Image Fill the tree grows only into dark areas; put the root at the centre of the subject.
+
+---
+
 ## Voronoi / Delaunay
 
 **Generator:** Voronoi / Delaunay
