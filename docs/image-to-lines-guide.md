@@ -405,6 +405,43 @@ Draws parallel scan lines across the image with line thickness varying based on 
 
 ---
 
+### Space-Filling Curve
+
+**Algorithm:** Space-Filling Curve
+
+Draws the whole image as **one continuous Hilbert curve**. In *Adaptive Detail* mode the
+curve's quadtree subdivision goes deeper where the image is dark, so dark areas become
+dense squiggles and light areas sparse sweeps; in *Wobble* mode the curve keeps one depth
+and wiggles sideways with an amplitude that follows darkness. Either way the plot is a
+single path with essentially no pen lifts.
+
+| Parameter | Description |
+|-----------|-------------|
+| `mode` | **Adaptive Detail** or **Wobble** |
+| `min_depth`, `max_depth` | Curve order in the lightest / darkest areas (2^depth cells per side). Depth 7 = 128 cells per side; each level quadruples the points |
+| `fit` | **Stretch** the square curve over the image rect (cells become rectangles) or use the largest centred **Square** |
+| `tone_gamma` | Darkness curve — above 1 keeps midtones lighter so only true darks get dense |
+| `white_threshold` | Darkness below this counts as paper white |
+| `wobble_amplitude_mm`, `wobble_period_mm` | Peak sideways offset and wiggle length (Wobble mode) |
+| `smooth_iterations` | Chaikin passes that round the curve's right angles |
+| `invert`, `brightness`, `contrast`, `blur_radius`, `x_offset_mm`, `y_offset_mm` | Shared image controls |
+
+**Presets:**
+- **Portrait** — adaptive detail, depths 3–7
+- **Fine Detail** — depths 4–8 with a lifted tone curve
+- **Bold Blocks** — depths 2–6, no smoothing: chunky right-angled blocks
+- **Squiggle** / **Tight Squiggle** — wobble mode at two scales
+- **Square Crop** — adaptive detail on the largest centred square
+
+**Best for:** Portraits and high-contrast images; anything you want plotted as a single unbroken line.
+
+**Tips:**
+- Raise `tone_gamma` (1.3–1.8) when a mid-grey background makes the whole page dense.
+- `max_depth` 8 is already ~65k cells; go to 9 only for large paper.
+- No path optimisation is needed — it is one path. Simplify instead if the point count is high.
+
+---
+
 ### Circular Scribble
 
 **Algorithm:** Circular Scribble

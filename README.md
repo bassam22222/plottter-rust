@@ -8,10 +8,10 @@ A free, open-source desktop application for generating pen-plotter-ready vector 
 
 ### Generators
 
-**41 generators** across math art, image-to-lines, 3D, audio, maps, and code-driven art:
+**42 generators** across math art, image-to-lines, 3D, audio, maps, and code-driven art:
 
 - **Math Art** — Parametric curves, polar curves, modular multiplication, Perlin noise flow fields (quantized and rectilinear modes), superformula fields, L-system fractals, grid patterns, concentric rings, dot grids, geometric grids, Voronoi/Delaunay tessellation, Penrose aperiodic tiling, differential growth (coral / brain-fold forms, optionally image-guided), reaction-diffusion (Gray-Scott spots, stripes, worms, coral — contoured or hatch-filled, optionally image-styled), and text rendering.
-- **Image to Lines** — Edge detection (Canny), hatching (with oscillation mode), flow field/squiggle, Voronoi stippling (with TSP single-line mode), contour lines, XDoG, FDoG (coherent lines), hedcut portraits, scanline halftone, circular scribble, LIC, TAM, dot grid halftone, spiral portraits, sketch (iterative darkest-trace-erase), mosaic hatching (triangles/Voronoi/rectangles/hexagons/quadtree/superpixels), and ASCII art — plus four multi-layer colour generators:
+- **Image to Lines** — Edge detection (Canny), hatching (with oscillation mode), flow field/squiggle, Voronoi stippling (with TSP single-line mode), contour lines, XDoG, FDoG (coherent lines), hedcut portraits, scanline halftone, circular scribble, LIC, TAM, dot grid halftone, spiral portraits, space-filling curve (one continuous Hilbert curve whose detail or wobble follows tone), sketch (iterative darkest-trace-erase), mosaic hatching (triangles/Voronoi/rectangles/hexagons/quadtree/superpixels), and ASCII art — plus four multi-layer colour generators:
   - **Paired Wave Shading** — split-line two-pen colour shading.
   - **Pixel Art** — pixel-as-shape rendering with 15+ retro palettes (NES, Game Boy, SNES, PICO-8, C64, EGA/CGA, Endesga32, grayscale), square / diamond / circle / hex cells, and dithering.
   - **Pointillist** — optical-mixing dot art, palette-driven with Mitchell best-candidate sampling; gives each dot its own paper to escape ink-on-ink interaction.
