@@ -288,6 +288,7 @@ The status bar at the bottom of the window shows:
 | Taper Paths | Vary stroke width along paths — fade in/out at endpoints for an organic brush feel |
 | Offset Paths | Generate parallel offset curves at a distance — enables multi-pen-width effects and outline doubling |
 | Fill Closed Paths… | Fill every closed shape on the layer (solid, solid adaptive, hatching, cross-hatch, concentric) — holes such as letter counters stay empty |
+| Trim Under Layers… | Remove the selected layer's lines where other layers draw (with a gap), so two pens never put ink on ink — or keep only those parts, as a mask |
 | Apply Brush to Layer | Apply stylized brush effects (stippled, multi-stroke, calligraphic) |
 | Calibration Plots › | Submenu of pre-built test plots for tuning a plotter — see [Export & Plotting](export-and-plotting.md#calibration-plots) |
 | Plot with AxiDraw… | Send to AxiDraw plotter via USB |

@@ -12,6 +12,7 @@ from ._brush_dialog import _BrushDialog
 from .workers import (
     _BrushWorker,
     _FillWorker,
+    _KnockoutWorker,
     _OffsetWorker,
     _OptimizeWorker,
     _TaperWorker,
@@ -417,6 +418,80 @@ class _ProcessingOpsMixin:
         worker.cancelled.connect(on_fill_cancelled)
         progress.canceled.connect(worker.cancel)
         self._fill_worker = worker
+        worker.start()
+
+    def _on_knockout_layer(self) -> None:
+        """Trim the selected layer where other layers draw (Tools → Trim Under Layers…)."""
+        layer_id = self._controller.active_layer_id
+        layer = self._controller.get_layer(layer_id) if layer_id else None
+        if layer is None:
+            QMessageBox.warning(self, "Trim Under Layers", "No selected layer. Please select a layer first.")
+            return
+        if not layer.paths:
+            QMessageBox.information(self, "Trim Under Layers", "Selected layer has no paths.")
+            return
+        layers = self._controller.current_project.layers
+        if len(layers) < 2:
+            QMessageBox.information(
+                self, "Trim Under Layers", "There are no other layers to trim this one under."
+            )
+            return
+
+        from plottter.gui.dialogs.knockout_dialog import KnockoutDialog
+
+        dlg = KnockoutDialog(
+            list(layers), layer_id, self._canvas.get_preview_pen_width_mm(), parent=self
+        )
+        if dlg.exec() != KnockoutDialog.DialogCode.Accepted:
+            return
+
+        params = dlg.get_params()
+        cover_ids = set(dlg.get_cover_layer_ids())
+        cover_paths = [p for l in layers if l.id in cover_ids for p in l.paths]
+        paths = list(layer.paths)
+        before = len(paths)
+        progress = QProgressDialog(
+            f"Trimming '{layer.name}'…", "Cancel", 0, 100, self
+        )
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        progress.show()
+
+        worker = _KnockoutWorker(paths, cover_paths, params, parent=self)
+
+        def on_progress(value: int) -> None:
+            progress.setValue(value)
+
+        def on_finished(trimmed: list) -> None:
+            progress.close()
+            worker.deleteLater()
+            if trimmed == paths:
+                self.statusBar().showMessage(
+                    "Nothing to trim — no paths come near the chosen layers.", 5000
+                )
+                return
+            self._controller.set_layer_paths(layer_id, trimmed, "Trim Under Layers")
+            self.statusBar().showMessage(
+                f"Trimmed: {before} → {len(trimmed)} paths. "
+                "Run Optimize to re-join and re-order them.",
+                6000,
+            )
+
+        def on_error(msg: str) -> None:
+            progress.close()
+            QMessageBox.critical(self, "Trim Under Layers — Error", msg)
+            worker.deleteLater()
+
+        def on_knockout_cancelled() -> None:
+            progress.close()
+            self.statusBar().showMessage("Trim cancelled.", 3000)
+            worker.deleteLater()
+
+        worker.progress.connect(on_progress)
+        worker.finished.connect(on_finished)
+        worker.error.connect(on_error)
+        worker.cancelled.connect(on_knockout_cancelled)
+        progress.canceled.connect(worker.cancel)
+        self._knockout_worker = worker
         worker.start()
 
     def _on_calibration_plot(self, plot_type: str) -> None:

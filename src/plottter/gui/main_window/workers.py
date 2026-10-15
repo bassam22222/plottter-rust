@@ -488,3 +488,55 @@ class _FillWorker(QThread):
                 self.finished.emit(fills)
         except Exception as exc:  # noqa: BLE001
             self.error.emit(str(exc))
+
+
+class _KnockoutWorker(QThread):
+    """QThread that trims a layer's paths where other layers draw."""
+
+    finished = pyqtSignal(list)  # (trimmed_paths,)
+    progress = pyqtSignal(int)  # 0-100
+    error = pyqtSignal(str)
+    cancelled = pyqtSignal()
+
+    def __init__(
+        self,
+        paths: list[Polyline],
+        cover_paths: list[Polyline],
+        params: dict,
+        parent=None,
+    ) -> None:
+        super().__init__(parent)
+        self._paths = paths
+        self._cover_paths = cover_paths
+        self._params = params
+        self._cancelled = False
+
+    def cancel(self) -> None:
+        self._cancelled = True
+
+    def run(self) -> None:
+        try:
+            from plottter.processing.knockout import coverage_region, trim_paths
+
+            self.progress.emit(0)
+            region = coverage_region(
+                self._cover_paths, self._params["model"], self._params["radius_mm"]
+            )
+            if self._cancelled:
+                self.cancelled.emit()
+                return
+            self.progress.emit(30)
+            trimmed = trim_paths(
+                self._paths,
+                region,
+                keep=self._params["keep"],
+                min_length_mm=self._params["min_length_mm"],
+                progress_callback=lambda v: self.progress.emit(30 + int(v * 0.7)),
+                cancelled=lambda: self._cancelled,
+            )
+            if self._cancelled:
+                self.cancelled.emit()
+            else:
+                self.finished.emit(trimmed)
+        except Exception as exc:  # noqa: BLE001
+            self.error.emit(str(exc))

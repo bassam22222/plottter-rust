@@ -317,6 +317,13 @@ class _MenusMixin:
         self._act_fill.triggered.connect(self._on_fill_layer)
         tools_menu.addAction(self._act_fill)
 
+        self._act_knockout = QAction("Trim Under Layers…", self)
+        self._act_knockout.setToolTip(
+            "Remove the selected layer's lines where other layers draw, so two pens never overlap"
+        )
+        self._act_knockout.triggered.connect(self._on_knockout_layer)
+        tools_menu.addAction(self._act_knockout)
+
         tools_menu.addSeparator()
 
         # --- Calibration Plots submenu ---

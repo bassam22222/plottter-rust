@@ -178,6 +178,17 @@ Shapes inside shapes are handled the way a font does it: a ring inside a filled 
 
 The result is undoable. Fill *before* optimizing: Optimize merges nearby path ends, which can join a closed outline onto its neighbour so it no longer counts as closed. Fill adds many paths, so run **Tools › Optimize Current Layer** afterwards.
 
+**Tools › Trim Under Layers…** — removes the selected layer's lines wherever other layers draw, leaving a strip of clear paper between the two inks. Use it when one pen goes over another: a black outline layer over colour fills, text over hatching, map roads over a water fill. Gel and ink pens bleed and muddy where they cross; trimmed, each colour stays clean.
+
+Select the layer to trim, then tick the layers it should give way to. The layers below it in the layer list are ticked by default — they are plotted later, on top of it.
+
+- **Under: Their lines** trims only where their strokes actually are, so a hatched layer lets this one show between its lines. **Their closed shapes** trims the whole inside of every closed shape (text, filled blocks, buildings) however it is filled; holes such as letter counters stay open.
+- **Pen width** and **Gap** — lines are kept *pen width + gap* apart, centre to centre, so with both pens at that width the inks are *gap* apart. The pen width starts at View › Preview Pen Width. A gap of 0.2–0.3 mm absorbs registration slop and ink spread.
+- **Action: Keep only what's under them** does the opposite — the other layers become a mask, and only the parts of this layer under them remain.
+- **Drop pieces shorter than** — removes the crumbs left where a line only grazes another layer.
+
+Only the selected layer changes, and the result is undoable. Trimming cuts paths into more pieces (cutting a zigzag fill wherever another layer's line crosses it can more than triple its path count), so run **Tools › Optimize Current Layer** afterwards.
+
 ---
 
 ## Mask Painting Tips
