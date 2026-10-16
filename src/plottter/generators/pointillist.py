@@ -24,10 +24,11 @@ from plottter.models.canvas import Canvas
 
 
 def _palette_choices() -> list[str]:
-    """Return palette preset names at call time (includes user palettes)."""
-    from plottter.color import list_presets
+    """Built-in and user palette names, read at call time so palettes saved
+    in the palette editor appear the next time the panel is built."""
+    from plottter.color import palette_choices
 
-    return [p.name for p in list_presets()]
+    return [name for name, _ in palette_choices()]
 
 
 @register_generator
@@ -51,7 +52,9 @@ class PointillistGenerator(Generator):
                 default="Basic 6",
                 randomizable=False,
                 description=(
-                    "Pen palette used to separate the image into colour layers. "
+                    "Pen palette used to separate the image into colour layers "
+                    "— the built-in pen sets, then your own palettes from Color "
+                    "Separation › Custom Palette › Edit / New Palette…. "
                     "Each palette entry produces one dot layer."
                 ),
             ),
@@ -225,7 +228,7 @@ class PointillistGenerator(Generator):
         cancelled_callback: Any = None,
     ) -> list[LayerSpec]:
         """Return one LayerSpec per non-empty, non-skipped palette colour."""
-        from plottter.color import get_preset, palette_separate
+        from plottter.color import find_palette, palette_separate
         from plottter.generators._helpers import compute_image_rect
         from plottter.generators._pointillist_core import (
             image_to_canvas_mm,
@@ -237,7 +240,7 @@ class PointillistGenerator(Generator):
         if image is None:
             return []
 
-        palette = get_preset(str(params.get("palette", "Basic 6")))
+        palette = find_palette(str(params.get("palette", "Basic 6")))
         dither = str(params.get("dither", "floyd-steinberg"))
         masks = palette_separate(image, palette, dither=dither)
 

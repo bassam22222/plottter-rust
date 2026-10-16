@@ -6,7 +6,13 @@ from plottter.color.channels import rgb_separate, cmyk_separate
 from plottter.color.edge_aware import edge_aware_reassign
 from plottter.color.palette import PenPalette, palette_to_dict, palette_from_dict
 from plottter.color.palette_separator import palette_separate
-from plottter.color.palettes import get_preset, list_presets, PALETTE_PRESETS
+from plottter.color.palettes import (
+    PALETTE_PRESETS,
+    find_palette,
+    get_preset,
+    list_presets,
+    palette_choices,
+)
 
 __all__ = [
     "kmeans_separate",
@@ -20,5 +26,7 @@ __all__ = [
     "palette_from_dict",
     "get_preset",
     "list_presets",
+    "palette_choices",
+    "find_palette",
     "PALETTE_PRESETS",
 ]

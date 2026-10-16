@@ -207,8 +207,10 @@ Brand-named sets (Stabilo, Sakura) are close colour approximations, not exact in
 
 The **Edit / New Palette…** button opens a palette editor where you can create your own
 palettes (name + list of hex colours), saved under `~/.plottter/palettes/`. Saved user
-palettes appear in the picker alongside the built-ins (with a `(user)` suffix if the name
-collides).
+palettes appear in the picker after the built-ins (with a `(user)` suffix if the name
+collides with a built-in), and in the same place in the **Pointillist**, **CRT TV** and
+**Pixel Art** (Palette Group → Pen Palettes) palette lists. A palette saved while one of
+those generators is open shows up once you switch generator or mode and back.
 
 **Best for:** Pen-plotter colour work where you want output restricted to the pens you
 actually own. Pairs naturally with the **Pointillist** generator for optical-mixing dot art.

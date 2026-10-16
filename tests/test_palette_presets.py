@@ -152,3 +152,62 @@ class TestPaletteValidity:
         assert p.source.startswith("http"), (
             "Copic 12 preset must document a source URL in the `source` field"
         )
+
+
+# ---------------------------------------------------------------------------
+# palette_choices / find_palette — built-ins + the user's saved palettes
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def user_palettes(tmp_path, monkeypatch):
+    """Point the user palette directory at tmp_path; return a save helper."""
+    from plottter.color.palette import save_user_palette
+
+    monkeypatch.setattr("plottter.color.palette.palette_dir", lambda: tmp_path)
+
+    def _save(name, colors):
+        save_user_palette(PenPalette(name=name, colors=tuple(colors)))
+
+    return _save
+
+
+class TestPaletteChoices:
+    def test_builtins_first_then_user(self, user_palettes):
+        from plottter.color.palettes import palette_choices
+
+        user_palettes("boatdance", ["#000000", "#B45F5B", "#1F515B"])
+        names = [n for n, _ in palette_choices()]
+        assert names[: len(PALETTE_PRESETS)] == list(PALETTE_PRESETS)
+        assert names[len(PALETTE_PRESETS):] == ["boatdance"]
+
+    def test_no_user_palettes_is_just_builtins(self, user_palettes):
+        from plottter.color.palettes import palette_choices
+
+        assert [n for n, _ in palette_choices()] == list(PALETTE_PRESETS)
+
+    def test_clash_with_builtin_gets_suffix_ignoring_case(self, user_palettes):
+        from plottter.color.palettes import palette_choices
+
+        user_palettes("basic 6", ["#AABBCC"])
+        names = [n for n, _ in palette_choices()]
+        assert "Basic 6" in names and "basic 6 (user)" in names
+
+    def test_find_user_palette(self, user_palettes):
+        from plottter.color.palettes import find_palette
+
+        user_palettes("boatdance", ["#000000", "#B45F5B", "#1F515B"])
+        assert find_palette("Boatdance").colors == ("#000000", "#B45F5B", "#1F515B")
+
+    def test_find_builtin_and_suffixed_user(self, user_palettes):
+        from plottter.color.palettes import find_palette
+
+        user_palettes("Basic 6", ["#AABBCC"])
+        assert find_palette("Basic 6") is get_preset("Basic 6")
+        assert find_palette("Basic 6 (user)").colors == ("#AABBCC",)
+
+    def test_find_missing_raises(self, user_palettes):
+        from plottter.color.palettes import find_palette
+
+        with pytest.raises(KeyError, match="renamed or deleted"):
+            find_palette("gone")

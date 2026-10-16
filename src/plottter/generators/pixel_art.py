@@ -52,11 +52,12 @@ _RETRO_PALETTE_CHOICES: list[str] = [
 
 
 def _pen_palette_choices() -> list[str]:
-    """Pen-palette preset names (the same set as Color Separation / Pointillist),
-    resolved at call time so newly added built-ins appear automatically."""
-    from plottter.color import list_presets
+    """Pen-palette names (the same list as Color Separation / Pointillist:
+    built-ins, then the user's saved palettes), read at call time so palettes
+    saved in the palette editor appear the next time the panel is built."""
+    from plottter.color import palette_choices
 
-    return [p.name for p in list_presets()]
+    return [name for name, _ in palette_choices()]
 
 
 def _resolve_pixel_palette(palette_group: str, retro_name: str, pen_name: str):
@@ -70,9 +71,9 @@ def _resolve_pixel_palette(palette_group: str, retro_name: str, pen_name: str):
 
     if palette_group == "Pen Palettes":
         from plottter.color.palette_separator import as_pixelart_palette
-        from plottter.color.palettes import get_preset
+        from plottter.color.palettes import find_palette
 
-        return as_pixelart_palette(get_preset(pen_name))
+        return as_pixelart_palette(find_palette(pen_name))
     return get_palette(retro_name)
 
 
@@ -111,7 +112,7 @@ class PixelArtGenerator(Generator):
                     "are the classic game-system palettes (best suited to pixel "
                     "art); 'Pen Palettes' are the same pen sets used by Color "
                     "Separation and Pointillist (Basic 6, Copic 12, PaperMate "
-                    "InkJoy 30, …)."
+                    "InkJoy 30, …) plus your own saved palettes."
                 ),
             ),
             ChoiceParam(

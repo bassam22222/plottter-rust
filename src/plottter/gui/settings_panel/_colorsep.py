@@ -329,11 +329,11 @@ class _ColorSepMixin:
     def _populate_palette_picker(self, select_name: str | None = None) -> None:
         """Rebuild the palette picker combo from built-in + user palettes.
 
-        Built-in presets appear first in their natural order; user palettes
-        follow alphabetically.  If a user palette's name clashes with a
-        built-in, it is shown as ``"<name> (user)"`` in the picker while the
-        built-in retains the plain name.  The underlying ``PenPalette`` object
-        is always stored as the item data (unmodified name).
+        The list is :func:`plottter.color.palettes.palette_choices` (shared
+        with Pointillist, CRT TV and Pixel Art): built-ins first, then user
+        palettes, a clashing user name shown as ``"<name> (user)"``.  The
+        underlying ``PenPalette`` object is stored as the item data
+        (unmodified name).
 
         Parameters
         ----------
@@ -343,27 +343,11 @@ class _ColorSepMixin:
             (with ``" (user)"`` suffix if applicable) rather than the palette's
             raw ``name`` attribute.
         """
-        from plottter.color.palette import load_user_palettes
-        from plottter.color.palettes import list_presets
-
-        builtin = list_presets()
-        builtin_names = {p.name for p in builtin}
-        user = load_user_palettes()
+        from plottter.color.palettes import palette_choices
 
         self._palette_picker_combo.blockSignals(True)
         self._palette_picker_combo.clear()
-
-        # Built-in presets first (insertion order).
-        for palette in builtin:
-            self._palette_picker_combo.addItem(palette.name, palette)
-
-        # User palettes after, with "(user)" suffix on name collision.
-        for palette in user:
-            display_name = (
-                f"{palette.name} (user)"
-                if palette.name in builtin_names
-                else palette.name
-            )
+        for display_name, palette in palette_choices():
             self._palette_picker_combo.addItem(display_name, palette)
 
         # Restore selection by display name if requested.
@@ -382,7 +366,7 @@ class _ColorSepMixin:
         palette that was just saved.
         """
         from plottter.gui.dialogs.palette_editor_dialog import PaletteEditorDialog
-        from plottter.color.palettes import list_presets
+        from plottter.color.palettes import PALETTE_PRESETS, USER_SUFFIX
 
         current_palette = self._palette_picker_combo.currentData()
         dlg = PaletteEditorDialog(parent=self, initial=current_palette)
@@ -391,10 +375,10 @@ class _ColorSepMixin:
             if result is None:
                 return
             # Determine the display name used in the picker (may have "(user)" suffix).
-            builtin_names = {p.name for p in list_presets()}
+            builtin = {name.lower() for name in PALETTE_PRESETS}
             display_name = (
-                f"{result.name} (user)"
-                if result.name in builtin_names
+                result.name + USER_SUFFIX
+                if result.name.lower() in builtin
                 else result.name
             )
             self._populate_palette_picker(select_name=display_name)

@@ -27,10 +27,11 @@ from plottter.models.canvas import Canvas
 
 
 def _palette_choices() -> list[str]:
-    """Return palette preset names at call time (includes user palettes)."""
-    from plottter.color import list_presets
+    """Built-in and user palette names, read at call time so palettes saved
+    in the palette editor appear the next time the panel is built."""
+    from plottter.color import palette_choices
 
-    return [p.name for p in list_presets()]
+    return [name for name, _ in palette_choices()]
 
 
 @register_generator
@@ -60,7 +61,9 @@ class CrtTvGenerator(Generator):
                 default="Basic 6",
                 randomizable=False,
                 description=(
-                    "Pen palette used to separate the image into colour layers. "
+                    "Pen palette used to separate the image into colour layers "
+                    "— the built-in pen sets, then your own palettes from Color "
+                    "Separation › Custom Palette › Edit / New Palette…. "
                     "Each palette entry produces one subpixel layer."
                 ),
             ),
@@ -314,7 +317,7 @@ class CrtTvGenerator(Generator):
         cancelled_callback: Any = None,
     ) -> list[LayerSpec]:
         """Return one LayerSpec per non-empty pen after CRT processing."""
-        from plottter.color import get_preset, palette_separate
+        from plottter.color import find_palette, palette_separate
         from plottter.generators._crt_core import (
             barrel_warp,
             render_subpixel_rects,
@@ -378,7 +381,7 @@ class CrtTvGenerator(Generator):
         # 4. Palette separation on the downsampled image
         # ------------------------------------------------------------------
         palette_name = str(params.get("palette", "Basic 6"))
-        palette = get_preset(palette_name)
+        palette = find_palette(palette_name)
         dither = str(params.get("dither", "floyd-steinberg"))
         masks = palette_separate(small_image, palette, dither=dither)
         n_pens = len(masks)

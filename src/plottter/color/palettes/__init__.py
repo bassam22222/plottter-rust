@@ -8,6 +8,10 @@ Usage::
     p = get_preset("basic 6")             # case-insensitive lookup
     p = get_preset("Copic 12")
 
+The palette pickers (Color Separation's Custom Palette, Pointillist, CRT TV,
+Pixel Art's Pen Palettes) list :func:`palette_choices` — built-ins plus the
+user's saved palettes — and resolve the chosen name with :func:`find_palette`.
+
 Adding a new preset only requires:
 1. A new ``<name>.py`` file under this package exporting ``PALETTE: PenPalette``.
 2. One import + entry in ``PALETTE_PRESETS`` below.
@@ -70,8 +74,51 @@ def get_preset(name: str) -> PenPalette:
     raise KeyError(f"No built-in palette preset named {name!r}")
 
 
+#: Appended to a user palette's display name when it clashes with a built-in.
+USER_SUFFIX = " (user)"
+
+
+def palette_choices() -> list[tuple[str, PenPalette]]:
+    """Every pen palette a picker offers, as ``(display name, palette)``.
+
+    Built-in presets come first in their natural order, then the user's
+    saved palettes (``~/.plottter/palettes/``, alphabetical by file).  A user
+    palette whose name matches a built-in (ignoring case) is shown as
+    ``"<name> (user)"``; the built-in keeps the plain name.  Read at call
+    time, so a palette saved in the editor appears the next time a picker
+    is built.
+    """
+    from plottter.color.palette import load_user_palettes
+
+    out = [(p.name, p) for p in PALETTE_PRESETS.values()]
+    builtin = {name.lower() for name in PALETTE_PRESETS}
+    for p in load_user_palettes():
+        out.append((p.name + USER_SUFFIX if p.name.lower() in builtin else p.name, p))
+    return out
+
+
+def find_palette(name: str) -> PenPalette:
+    """Return the palette whose display name in :func:`palette_choices` is
+    *name* (case-insensitive): a built-in, or one of the user's palettes.
+
+    Raises ``KeyError`` if there is none — e.g. a user palette that has been
+    deleted or renamed since a preset or project saved its name.
+    """
+    needle = name.strip().lower()
+    for display, palette in palette_choices():
+        if display.lower() == needle:
+            return palette
+    raise KeyError(
+        f"No palette named {name!r} — if it was one of your palettes, it may "
+        "have been renamed or deleted"
+    )
+
+
 __all__ = [
     "PALETTE_PRESETS",
+    "USER_SUFFIX",
     "list_presets",
     "get_preset",
+    "palette_choices",
+    "find_palette",
 ]
