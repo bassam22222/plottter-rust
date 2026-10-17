@@ -304,7 +304,7 @@ class TestNodeParsing:
 
 
 class TestRetryBehavior:
-    """fetch_overpass retries on 429/504 and raises OverpassError on persistent failure."""
+    """fetch_overpass retries on 429/502/503/504 and raises OverpassError on persistent failure."""
 
     def test_429_then_200_retries_once(self):
         """A single 429 followed by 200 must succeed after one sleep(2)."""
@@ -334,6 +334,27 @@ class TestRetryBehavior:
 
         assert len(features) == 4
         sleep_mock.assert_called_once_with(2)
+
+    @pytest.mark.parametrize("code", [502, 503])
+    def test_gateway_errors_are_retried(self, code):
+        """An overloaded server's 502 / 503 is transient like 504."""
+        ok_resp = MagicMock()
+        ok_resp.read.return_value = json.dumps(_FIXTURE_DATA).encode()
+        ok_resp.__enter__ = lambda s: s
+        ok_resp.__exit__ = MagicMock(return_value=False)
+        responses = [_make_http_error(code), ok_resp]
+
+        def urlopen_side_effect(req, timeout):
+            r = responses.pop(0)
+            if isinstance(r, Exception):
+                raise r
+            return r
+
+        with (
+            patch("plottter.osm.overpass.urllib.request.urlopen", side_effect=urlopen_side_effect),
+            patch("plottter.osm.overpass.time.sleep"),
+        ):
+            assert len(fetch_overpass(_BBOX, [], user_agent=_UA)) == 4
 
     def test_persistent_504_raises_overpass_error(self):
         """Three consecutive 504s must raise OverpassError."""
@@ -403,3 +424,44 @@ class TestUrlErrorRetry:
         ):
             with pytest.raises(OverpassError, match="Network error"):
                 fetch_overpass(_BBOX, [], user_agent=_UA)
+
+
+# ---------------------------------------------------------------------------
+# Endpoint resolution — Preferences stores a blank field as ""
+# ---------------------------------------------------------------------------
+
+
+class TestEndpoint:
+    @pytest.mark.parametrize("blank", ["", "   ", None])
+    def test_blank_means_default(self, blank):
+        from plottter.osm.overpass import DEFAULT_ENDPOINT, resolve_endpoint
+
+        assert resolve_endpoint(blank) == DEFAULT_ENDPOINT
+
+    def test_custom_endpoint_kept(self):
+        from plottter.osm.overpass import resolve_endpoint
+
+        url = "https://overpass.kumi.systems/api/interpreter"
+        assert resolve_endpoint(f"  {url} ") == url
+
+    def test_blank_endpoint_posts_to_default(self):
+        """Regression: a blank saved endpoint reached urllib as '' →
+        "unknown url type: ''"."""
+        from plottter.osm.overpass import DEFAULT_ENDPOINT, fetch_overpass
+
+        urlopen_mock = _make_urlopen_ok(_FIXTURE_DATA)
+        with patch("plottter.osm.overpass.urllib.request.urlopen", urlopen_mock):
+            fetch_overpass(_BBOX, _SELECTORS, endpoint="", user_agent=_UA)
+        assert urlopen_mock.call_args[0][0].full_url == DEFAULT_ENDPOINT
+
+    def test_no_scheme_is_a_clear_error_without_network(self):
+        from plottter.osm.overpass import OverpassError, fetch_overpass
+
+        urlopen_mock = _make_urlopen_ok(_FIXTURE_DATA)
+        with patch("plottter.osm.overpass.urllib.request.urlopen", urlopen_mock):
+            with pytest.raises(OverpassError, match="Preferences"):
+                fetch_overpass(
+                    _BBOX, _SELECTORS, endpoint="overpass.kumi.systems/api/interpreter",
+                    user_agent=_UA,
+                )
+        urlopen_mock.assert_not_called()

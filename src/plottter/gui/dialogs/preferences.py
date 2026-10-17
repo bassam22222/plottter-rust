@@ -265,9 +265,9 @@ class PreferencesDialog(QDialog):
         form = QFormLayout(group)
 
         self._overpass_endpoint_edit = QLineEdit()
-        self._overpass_endpoint_edit.setPlaceholderText(
-            "https://overpass-api.de/api/interpreter"
-        )
+        from plottter.osm.overpass import DEFAULT_ENDPOINT
+
+        self._overpass_endpoint_edit.setPlaceholderText(DEFAULT_ENDPOINT)
         self._overpass_endpoint_edit.setToolTip(
             "Overpass API endpoint used to fetch OpenStreetMap data.\n"
             "Leave blank to use the default (overpass-api.de).\n"

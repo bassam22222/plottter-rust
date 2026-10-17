@@ -125,11 +125,9 @@ class _MapMixin:
         from plottter.gui.settings_panel.workers import _MapFetchWorker
 
         settings = QSettings("Plottter", "Plottter")
-        endpoint: str = settings.value(
-            "map/overpass_endpoint",
-            "https://overpass-api.de/api/interpreter",
-            type=str,
-        )
+        # Blank (the Preferences default) → the default endpoint; resolved in
+        # osm.overpass.resolve_endpoint.
+        endpoint: str = settings.value("map/overpass_endpoint", "", type=str)
 
         worker = _MapFetchWorker(
             location=location,

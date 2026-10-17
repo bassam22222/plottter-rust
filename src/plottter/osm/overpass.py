@@ -69,10 +69,35 @@ def build_query(
 # HTTP client
 # ---------------------------------------------------------------------------
 
-_DEFAULT_ENDPOINT = "https://overpass-api.de/api/interpreter"
+#: Used when no endpoint is configured (Preferences → Map left blank).
+DEFAULT_ENDPOINT = "https://overpass-api.de/api/interpreter"
 
-# Retry delays in seconds for 429 / 504 responses.
+
+def resolve_endpoint(endpoint: str | None) -> str:
+    """The Overpass URL to use for a configured *endpoint*.
+
+    Blank (or ``None``) means the default — Preferences stores a blank field
+    as an empty string.  Anything that isn't an http(s) URL raises
+    :class:`OverpassError` with a message that says where to fix it, rather
+    than urllib's ``unknown url type``.
+    """
+    endpoint = (endpoint or "").strip()
+    if not endpoint:
+        return DEFAULT_ENDPOINT
+    if not endpoint.lower().startswith(("http://", "https://")):
+        raise OverpassError(
+            f"The Overpass endpoint {endpoint!r} isn't a web address — it must start "
+            "with https:// (or http://). Fix it in Preferences → Map, or leave it "
+            "blank to use the default."
+        )
+    return endpoint
+
+# Retry delays in seconds for transient responses (_RETRY_CODES).
 _RETRY_DELAYS = [2, 8]
+
+#: Rate limiting (429) and the gateway errors an overloaded Overpass server
+#: answers with (502 / 503 / 504) — all usually gone a few seconds later.
+_RETRY_CODES = (429, 502, 503, 504)
 
 # Tag keys whose presence (any value) marks a closed way as an area.
 _AREA_TAG_KEYS = frozenset({"building", "leisure", "landuse", "amenity"})
@@ -192,7 +217,7 @@ def fetch_overpass(
     bbox: tuple[float, float, float, float],
     selectors: Sequence[str],
     *,
-    endpoint: str = _DEFAULT_ENDPOINT,
+    endpoint: str = "",
     user_agent: str,
     timeout: int = 90,
 ) -> list:
@@ -205,7 +230,8 @@ def fetch_overpass(
     selectors:
         Tag-filter clauses (see ``build_query``).
     endpoint:
-        Overpass API interpreter URL.
+        Overpass API interpreter URL; blank for :data:`DEFAULT_ENDPOINT`
+        (see :func:`resolve_endpoint`).
     user_agent:
         ``User-Agent`` header value.  Overpass asks for a descriptive UA.
     timeout:
@@ -219,10 +245,12 @@ def fetch_overpass(
     Raises
     ------
     OverpassError
-        On HTTP 429 / 504 after retries, or any other non-200 response.
+        On HTTP 429 / 502 / 503 / 504 after retries, or any other non-200
+        response; or an endpoint that isn't an http(s) URL.
     """
     import json as _json
 
+    endpoint = resolve_endpoint(endpoint)
     query = build_query(bbox, selectors, timeout)
     body = urllib.parse.urlencode({"data": query}).encode()
 
@@ -241,7 +269,7 @@ def fetch_overpass(
                 data = _json.loads(resp.read().decode())
             return _parse_elements(data.get("elements", []))
         except urllib.error.HTTPError as exc:
-            if exc.code in (429, 504):
+            if exc.code in _RETRY_CODES:
                 last_exc = exc
                 continue
             raise OverpassError(
@@ -250,7 +278,7 @@ def fetch_overpass(
         except urllib.error.URLError as exc:
             # URLError covers DNS lookup failures, connection refused, socket
             # timeouts, and other transport-level glitches. Retry the same way
-            # we do for 429/504 — a transient network blip shouldn't abort a
+            # we do for _RETRY_CODES — a transient network blip shouldn't abort a
             # whole map fetch when one more attempt usually succeeds.
             last_exc = exc
             continue

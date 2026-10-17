@@ -42,7 +42,7 @@ def fetch_map_data(
     extent_mode: str = "center_radius",
     enabled_categories: list,
     road_detail: str = "standard",
-    endpoint: str = "https://overpass-api.de/api/interpreter",
+    endpoint: str = "",
     user_agent: str,
     progress_callback=None,
 ) -> "MapData":
@@ -66,7 +66,7 @@ def fetch_map_data(
         ``"all_streets"``.  Passed through to
         :func:`~plottter.osm.categories.selectors_for_categories`.
     endpoint:
-        Overpass API interpreter URL.
+        Overpass API interpreter URL; blank for the default.
     user_agent:
         ``User-Agent`` header for all outbound requests.
     progress_callback:

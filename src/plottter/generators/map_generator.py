@@ -602,12 +602,8 @@ class MapGenerator(Generator):
             _radius_km = float(params.get("radius_km", 1.5))
             _extent_mode = str(params.get("extent_mode", "radius"))
             _road_detail = str(params.get("road_detail", "standard"))
-            _endpoint = str(
-                params.get(
-                    "_overpass_endpoint",
-                    "https://overpass-api.de/api/interpreter",
-                )
-            )
+            # Blank → the default endpoint (osm.overpass.resolve_endpoint).
+            _endpoint = str(params.get("_overpass_endpoint", ""))
 
             # Derive enabled categories from include_* flags (mirrors
             # _MapMixin._get_enabled_map_categories in the GUI panel).

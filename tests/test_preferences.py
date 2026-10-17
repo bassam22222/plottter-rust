@@ -63,14 +63,18 @@ class TestOverpassEndpointDefault:
         dlg = _make_dialog(qtbot)
         assert dlg._overpass_endpoint_edit.text() == ""
 
-    def test_get_params_uses_default_when_field_empty(self, qtbot, _isolated_settings):
-        """Reading QSettings with no value returns the default endpoint."""
-        val = _isolated_settings.value(
-            "map/overpass_endpoint",
-            _DEFAULT_ENDPOINT,
-            type=str,
-        )
-        assert val == _DEFAULT_ENDPOINT
+    def test_saved_blank_field_resolves_to_default(self, qtbot, _isolated_settings):
+        """Saving with the field blank stores "" — which must still mean the
+        default endpoint when the map panel reads it (regression: it reached
+        urllib as '' → "unknown url type: ''")."""
+        from plottter.osm.overpass import resolve_endpoint
+
+        dlg = _make_dialog(qtbot)
+        dlg._overpass_endpoint_edit.setText("")
+        dlg._save_settings()
+        val = _isolated_settings.value("map/overpass_endpoint", "", type=str)
+        assert val == ""
+        assert resolve_endpoint(val) == _DEFAULT_ENDPOINT
 
 
 # ---------------------------------------------------------------------------

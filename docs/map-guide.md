@@ -413,21 +413,21 @@ plotted output. See the full licence at
 ## Overpass Endpoint Preference
 
 The generator queries the Overpass API to download OSM geometry. The default endpoint is
-`https://overpass-api.de/api/interpreter`. If you encounter repeated errors (429 Too
-Many Requests or 504 Gateway Timeout) this usually means the default server is under
-load.
+`https://overpass-api.de/api/interpreter`. Plottter retries a busy server twice on its own
+(429 Too Many Requests, 502 Bad Gateway, 503 Service Unavailable, 504 Gateway Timeout). If
+those errors keep coming back, the default server is under load.
 
 To switch to a mirror:
 
 1. Open **Preferences** (Edit → Preferences on Linux/Windows, Plottter → Preferences on
    macOS).
-2. Find the **Overpass API Endpoint** field.
-3. Enter an alternative endpoint URL, for example:
+2. In the **Map** section, find the **Overpass Endpoint** field.
+3. Enter an alternative endpoint URL, including `https://`, for example:
    - `https://overpass.kumi.systems/api/interpreter`
 4. Click **OK**. All subsequent fetch operations use the new endpoint.
 
-The setting is saved in application preferences and persists across sessions. Clearing
-the field restores the default.
+The setting is saved in application preferences and persists across sessions. Leaving
+the field blank uses the default.
 
 No API key is required for any Overpass endpoint.
 
