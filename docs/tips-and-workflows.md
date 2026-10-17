@@ -308,52 +308,11 @@ re-generate with different settings without re-entering all parameters.
 
 ## Using the Plugin System
 
-Plottter supports custom generator plugins written in Python:
-
-1. Create the user plugin directory: **Tools › Manage Plugins…** creates it automatically
-2. The directory is: `~/.config/plottter/plugins/`
-3. Drop any `.py` file into this directory that implements the `Generator` interface
-4. **Tools › Manage Plugins…** → plugins are loaded and registered immediately
-
-Example minimal plugin (`~/.config/plottter/plugins/my_circles.py`):
-
-```python
-from plottter.generators import register_generator
-from plottter.generators.base import FloatParam, Generator, IntParam, Preset
-from plottter.models import Canvas, Polyline
-import math
-
-@register_generator
-class ConcentricCirclesGenerator(Generator):
-    name = "Concentric Circles"
-    category = "math"
-
-    def get_parameters(self):
-        return [
-            IntParam("count", "Circle Count", min=1, max=100, step=1, default=10),
-            FloatParam("spacing_mm", "Spacing (mm)", min=0.5, max=50.0, step=0.5, default=5.0),
-        ]
-
-    def get_presets(self):
-        return []
-
-    def generate(self, params, canvas, progress_callback=None):
-        cx, cy = canvas.width_mm / 2, canvas.height_mm / 2
-        count = params.get("count", 10)
-        spacing = params.get("spacing_mm", 5.0)
-        paths = []
-        for i in range(1, count + 1):
-            r = i * spacing
-            n = max(64, int(2 * math.pi * r / 0.5))
-            pts = [(cx + r * math.cos(2 * math.pi * k / n),
-                    cy + r * math.sin(2 * math.pi * k / n))
-                   for k in range(n + 1)]
-            paths.append(pts)
-        return paths
-```
-
-After saving the file, open Plottter and use **Tools › Manage Plugins…** to reload.
-Your new generator appears in the Math Art generator dropdown immediately.
+Plugins are Python files that add generators, processing tools (**Tools ›
+Processing Plugins**) or export formats. Put them in
+`~/.config/plottter/plugins/` (**Tools › Manage Plugins…** creates the folder)
+and restart Plottter. See [Writing Plugins](plugins.md) for the guide and
+`plugins/sunflower_halftone.py` for a complete, commented example.
 
 ---
 

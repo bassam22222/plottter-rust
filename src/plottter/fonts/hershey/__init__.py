@@ -4,8 +4,7 @@ Public API
 ----------
 
 * :func:`glyph_strokes` — backward-compatible accessor used by the
-  existing text generator, OSM labels, calibration plots, and the
-  calligraphy plugin.  Returns Hershey-unit-scaled glyph data so
+  existing text generator, OSM labels, and calibration plots.  Returns Hershey-unit-scaled glyph data so
   legacy callers keep working unchanged.
 * :func:`load_font` — return the rich :class:`~loader.Font` object for
   new code that wants direct access to native metrics + raw strokes.

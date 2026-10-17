@@ -19,10 +19,10 @@ A free, open-source desktop application for generating pen-plotter-ready vector 
 - **3D Scene** — Wireframe, hatched/shaded, and perspective-hatched rendering with hidden line removal, 10+ primitive shapes, OBJ/STL mesh import and slicing, camera controls, and shadow effects.
 - **Audio** — Import WAV, MP3, FLAC, or OGG and generate plotter-ready visualizations: Joy Division-style ridgeline spectrograms with hidden line removal, circular and spiral waveforms, spectrogram contour maps, frequency band separation, and stereo Lissajous figures.
 - **Map** — Turn any real-world location's OpenStreetMap data into multi-layer art — roads (major/minor with stroke emphasis), water bodies (multipolygon-aware, hatch/cross-hatch fill), waterways, rail/transit, parks, buildings, and coastline, each its own pen layer — plus optional **elevation contours** from Mapzen/AWS Terrain Tiles (no key, cached), with heavier index contours. Interactive pan/zoom positioning frames the exact crop before generating, and selecting a map layer later restores the full settings to tweak and regenerate in place. Disk-cached fetches, no API key required, ODbL attribution baked in, CLI batch mode supported.
-- **Bundled plugins** (in `plugins/`):
+- **Bundled plugins** (in `plugins/`; see [Writing Plugins](docs/plugins.md) to make your own):
   - **TurtleToy** — runs JavaScript pasted from [turtletoy.net](https://turtletoy.net) 1:1, including adjustable-variable comment syntax (`const x = 5; // min=0, max=10`) that surfaces as live sliders/dropdowns. Requires the optional `quickjs` package.
   - **Vectorize / Trace Bitmap** — potrace-style tracing of an image into smooth outlines, one layer per threshold level. Requires the optional `potracer` package (GPLv2, so it is opt-in).
-  - **Calligraphy** — broad-nib strokes whose width follows the direction of travel relative to the nib angle.
+  - **Sunflower Halftone** — image dots on a golden-angle spiral, sized by darkness. Written as the annotated example for plugin authors.
 
 ### Layers & color separation
 
@@ -129,7 +129,8 @@ plottter --list-generators  # Show all available generators
 | [Layers & Colors](docs/layers-and-colors.md) | Multi-layer workflows and color separation |
 | [Export & Plotting](docs/export-and-plotting.md) | SVG, HPGL, G-code, Mural export and AxiDraw control |
 | [Preview & Simulation](docs/preview-and-simulation.md) | Animation, travel metrics, pen jitter |
-| [Tips & Workflows](docs/tips-and-workflows.md) | Algorithm selection, optimization, brush effects, plugins |
+| [Tips & Workflows](docs/tips-and-workflows.md) | Algorithm selection, optimization, brush effects |
+| [Writing Plugins](docs/plugins.md) | Add your own generators, processing tools, and export formats |
 | [Troubleshooting](docs/troubleshooting.md) | Common issues and fixes |
 | [Performance](docs/performance.md) | Benchmark results for the path-processing pipeline; `[fast]` extra install instructions |
 | [Remote Optimization](docs/remote-optimization.md) | Offload the Optimize pipeline to a fast machine over SSH (or Tailscale SSH with no open ports) |
