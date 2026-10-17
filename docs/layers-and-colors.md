@@ -79,6 +79,30 @@ Layer 3  →  #0000FF (blue)   →  Pen 3 (blue ink)
 
 Export each layer separately (File › Export All Layers) to get one SVG per pen.
 
+### Pens and pen widths
+
+A layer can also carry the **line width** of the pen that plots it. Right-click the layer
+and choose **Set Pen…**: pick a palette, click one of its colours, and the layer takes that
+colour and — when the palette records one — the set's pen width (the PaperMate InkJoy 30
+palette is 0.7 mm). You can also choose a custom colour and type any width, or tick **Use
+default** to clear it. Colour and width change together as one undo step. The layer's row
+then shows the width after its path count, e.g. `[1204] 0.7 mm`.
+
+A layer's pen width is used for:
+
+- **The canvas** — the layer is drawn at that width (View › Preview Pen Width is the
+  width for layers without one).
+- **SVG export** — the layer's group gets that `stroke-width` (the export dialog's
+  *Default stroke width* covers layers without one).
+- **Tools › Trim Under Layers** — lines are kept half of each pen's width plus the gap
+  apart, so a fine pen trimmed under a thick one gets the right clearance.
+- **Tools › Fill Closed Paths** — **Match pen** sets the fill spacing to 0.8 × the width.
+- **Color Separation › Custom Palette** — new layers take the palette's pen width.
+
+To record a width for your own palette, open it in the palette editor (Color Separation ›
+Custom Palette › Edit / New Palette…) and set **Pen width**. Leave it at *Not set* for a
+mixed bag of pens and set widths per layer instead.
+
 ---
 
 ## Merging and Duplicating
@@ -206,7 +230,8 @@ Brand-named sets (Stabilo, Sakura) are close colour approximations, not exact in
 | `Dither` | `None`, `Floyd-Steinberg` (default — best for gradient reproduction), `Ordered`, `Atkinson` |
 
 The **Edit / New Palette…** button opens a palette editor where you can create your own
-palettes (name + list of hex colours), saved under `~/.plottter/palettes/`. Saved user
+palettes (name, list of hex colours and, optionally, the pens' line width), saved under
+`~/.plottter/palettes/`. Saved user
 palettes appear in the picker after the built-ins (with a `(user)` suffix if the name
 collides with a built-in), and in the same place in the **Pointillist**, **CRT TV** and
 **Pixel Art** (Palette Group → Pen Palettes) palette lists. A palette saved while one of

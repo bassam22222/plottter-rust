@@ -632,9 +632,10 @@ class _PaintingMixin:
         # produce true subtractive colour — a 50% opacity cyan × magenta would
         # otherwise come back faded.  Editing view keeps the opacity slider.
         color.setAlphaF(1.0 if self._ink_preview else layer.opacity)
-        # Pen width tracks the configured preview pen width (mm) scaled by
-        # zoom (px/mm); never below 0.5 px so hairlines stay visible.
-        width_mm = self._preview_pen_width_mm
+        # Pen width: the layer's own pen, else the configured preview pen
+        # width (mm), scaled by zoom (px/mm); never below 0.5 px so hairlines
+        # stay visible.
+        width_mm = layer.effective_pen_width_mm(self._preview_pen_width_mm)
         cap = Qt.PenCapStyle.SquareCap
         # Single-tap dot layers (e.g. Pointillist 'point' style) carry the pen
         # tip diameter as a render hint: draw them at that true width with round
@@ -744,10 +745,11 @@ class _PaintingMixin:
             ),
             False,
         )
-        for (color_str, opacity), path in self._anim_done_paths.items():
+        for (color_str, opacity, width_mm), path in self._anim_done_paths.items():
             color = QColor(color_str)
             color.setAlphaF(opacity)
-            pen = QPen(color, max(0.5 / self._zoom, self._preview_pen_width_mm))
+            width_mm = width_mm or self._preview_pen_width_mm
+            pen = QPen(color, max(0.5 / self._zoom, width_mm))
             painter.setPen(pen)
             painter.drawPath(path)
         painter.restore()
@@ -756,10 +758,10 @@ class _PaintingMixin:
             return
 
         # Current partial path — one polyline, drawn live up to the play head.
-        color_str, opacity, polyline = all_paths[current_idx]
+        color_str, opacity, width_mm, polyline = all_paths[current_idx]
         color = QColor(color_str)
         color.setAlphaF(opacity)
-        pen = QPen(color, max(0.5, self._zoom * self._preview_pen_width_mm))
+        pen = QPen(color, max(0.5, self._zoom * (width_mm or self._preview_pen_width_mm)))
         painter.setPen(pen)
 
         end_pt = min(self._anim_current_point + 1, len(polyline))

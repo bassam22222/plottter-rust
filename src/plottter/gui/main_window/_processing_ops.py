@@ -358,13 +358,13 @@ class _ProcessingOpsMixin:
         from plottter.gui.dialogs.fill_dialog import FillSettingsDialog
 
         paths = list(layer.paths)
-        dlg = FillSettingsDialog(paths, parent=self)
+        dlg = FillSettingsDialog(paths, parent=self, pen_width_mm=layer.pen_width_mm)
         if dlg.exec() != FillSettingsDialog.DialogCode.Accepted:
             return
 
         params = dlg.get_params()
         output = dlg.get_output_mode()
-        layer_name, layer_color = layer.name, layer.color
+        layer_name, layer_color, layer_width = layer.name, layer.color, layer.pen_width_mm
         progress = QProgressDialog(
             f"Filling closed paths in '{layer_name}'…", "Cancel", 0, 100, self
         )
@@ -387,7 +387,10 @@ class _ProcessingOpsMixin:
                 return
             if output == "new_layer":
                 self._controller.add_layer(
-                    Layer(name=f"{layer_name} fill", color=layer_color, paths=fills)
+                    Layer(
+                        name=f"{layer_name} fill", color=layer_color, paths=fills,
+                        pen_width_mm=layer_width,
+                    )
                 )
             elif output == "replace":
                 from plottter.processing.fill import split_closed_paths
@@ -445,9 +448,22 @@ class _ProcessingOpsMixin:
         if dlg.exec() != KnockoutDialog.DialogCode.Accepted:
             return
 
+        from plottter.processing.knockout import knockout_radius
+
         params = dlg.get_params()
         cover_ids = set(dlg.get_cover_layer_ids())
-        cover_paths = [p for l in layers if l.id in cover_ids for p in l.paths]
+        # Each cover layer keeps its own spacing: half of each pen's line plus
+        # the gap, with the dialog's pen width for layers without one.
+        default_pen = params["default_pen_mm"]
+        target_w = layer.effective_pen_width_mm(default_pen)
+        covers = [
+            (
+                list(l.paths),
+                knockout_radius(target_w, l.effective_pen_width_mm(default_pen), params["gap_mm"]),
+            )
+            for l in layers
+            if l.id in cover_ids
+        ]
         paths = list(layer.paths)
         before = len(paths)
         progress = QProgressDialog(
@@ -456,7 +472,7 @@ class _ProcessingOpsMixin:
         progress.setWindowModality(Qt.WindowModality.WindowModal)
         progress.show()
 
-        worker = _KnockoutWorker(paths, cover_paths, params, parent=self)
+        worker = _KnockoutWorker(paths, covers, params, parent=self)
 
         def on_progress(value: int) -> None:
             progress.setValue(value)

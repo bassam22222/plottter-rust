@@ -53,4 +53,5 @@ PALETTE = PenPalette(
     "(approximated from a product photo). A broad, vivid range well suited to "
     "full-colour pointillist and palette-separation plots.",
     source="Approximated from a product photo of the PaperMate InkJoy Gel 36 set.",
+    width_mm=0.7,  # InkJoy Gel medium point
 )

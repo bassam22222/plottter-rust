@@ -542,7 +542,7 @@ def test_anim_jitter_baked_incremental_matches_rebuild(qapp):
 
 
 def test_anim_done_paths_preserve_colors(qapp):
-    """Every visible (color, opacity) combination gets its own cached path."""
+    """Every visible (color, opacity, pen width) combination gets its own cached path."""
     _controller, widget = _make_widget()
     _enter_anim(widget)
 
@@ -551,7 +551,7 @@ def test_anim_done_paths_preserve_colors(qapp):
 
     keys = set(widget._anim_done_paths.keys())
     expected = {
-        (layer.color, layer.opacity)
+        (layer.color, layer.opacity, layer.pen_width_mm)
         for layer in widget._controller.current_project.layers
         if layer.visible
     }

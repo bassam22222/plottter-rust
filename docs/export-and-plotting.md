@@ -17,7 +17,8 @@ The Export Dialog lets you choose:
 1. **Format** — SVG, HPGL, or G-code
 2. **Layer scope** — Current Layer / All Separate / All Combined
 3. **Registration marks** — include or exclude corner crosshairs
-4. **Stroke width** — pen line width in the SVG (does not affect HPGL/G-code geometry)
+4. **Default stroke width** — pen line width in the SVG for layers without a pen width of
+   their own (a layer's pen width wins; neither affects HPGL/G-code geometry)
 5. **Output path** — file for single/combined export; directory for batch export
 
 ---
@@ -33,7 +34,7 @@ so that your plotter software can scale it correctly without guessing.
 - **`width` / `height` attributes:** set in mm (e.g. `width="210mm"`)
 - **Polylines:** each path is a `<polyline>` element with `fill="none"`
 - **Stroke color:** taken from the layer color (hex string)
-- **Stroke width:** configurable (default 0.3 mm)
+- **Stroke width:** each layer's pen width when it has one, else the dialog's default (0.3 mm)
 - **Coordinate precision:** 3 decimal places
 - **Registration marks:** `<g id="registration">` group of `<line>` elements (0.1 mm stroke)
 

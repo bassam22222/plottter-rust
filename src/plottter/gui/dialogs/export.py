@@ -83,7 +83,11 @@ class ExportDialog(QDialog):
         self._stroke_width_spin.setValue(0.3)
         self._stroke_width_spin.setSingleStep(0.1)
         self._stroke_width_spin.setSuffix(" mm")
-        svg_form.addRow("Stroke width:", self._stroke_width_spin)
+        self._stroke_width_spin.setToolTip(
+            "Line width for layers without a pen width of their own\n"
+            "(set one with Set Pen… in the layer panel's right-click menu)."
+        )
+        svg_form.addRow("Default stroke width:", self._stroke_width_spin)
         self._format_stack.addWidget(svg_widget)   # index 0
 
         # Page 1 — HPGL options

@@ -9,7 +9,9 @@ from PyQt6.QtWidgets import (
     QDialogButtonBox,
     QDoubleSpinBox,
     QFormLayout,
+    QHBoxLayout,
     QLabel,
+    QPushButton,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -17,6 +19,10 @@ from PyQt6.QtWidgets import (
 
 from plottter.models.path import Polyline
 from plottter.processing.fill import ANGLED_FILL_STYLES, FILL_STYLES, split_closed_paths
+
+#: "Match pen" spacing as a fraction of the layer's pen width: a little under
+#: one width, so neighbouring fill lines overlap slightly.
+PEN_SPACING_FACTOR = 0.8
 
 
 class FillSettingsDialog(QDialog):
@@ -26,6 +32,8 @@ class FillSettingsDialog(QDialog):
     ----------
     paths:
         The paths from the active layer (used to count closed / open paths).
+    pen_width_mm:
+        The layer's pen width, if it has one — enables "Match pen".
     parent:
         Optional parent widget.
     """
@@ -43,6 +51,7 @@ class FillSettingsDialog(QDialog):
         self,
         paths: list[Polyline],
         parent: QWidget | None = None,
+        pen_width_mm: float | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Fill Closed Paths")
@@ -85,7 +94,24 @@ class FillSettingsDialog(QDialog):
             "Distance between fill lines. About your pen's line width gives a solid look."
         )
         self._spacing_spin.setValue(settings.value("spacing_mm", 0.4, type=float))
-        form.addRow("Spacing:", self._spacing_spin)
+        spacing_row = QHBoxLayout()
+        spacing_row.addWidget(self._spacing_spin, 1)
+        self._match_pen_btn = QPushButton("Match pen")
+        if pen_width_mm:
+            match = round(PEN_SPACING_FACTOR * pen_width_mm, 2)
+            self._match_pen_btn.setToolTip(
+                f"Set the spacing to {PEN_SPACING_FACTOR:g} × this layer's {pen_width_mm:g} mm pen "
+                f"= {match:g} mm, so neighbouring lines overlap slightly."
+            )
+            self._match_pen_btn.clicked.connect(lambda: self._spacing_spin.setValue(match))
+        else:
+            self._match_pen_btn.setEnabled(False)
+            self._match_pen_btn.setToolTip(
+                "This layer has no pen width — set one with Set Pen… in the layer\n"
+                "panel's right-click menu."
+            )
+        spacing_row.addWidget(self._match_pen_btn)
+        form.addRow("Spacing:", spacing_row)
 
         # Angle
         self._angle_spin = QDoubleSpinBox()

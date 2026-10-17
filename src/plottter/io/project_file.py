@@ -85,6 +85,7 @@ def _layer_to_dict(layer: Layer) -> dict[str, Any]:
         "locked": layer.locked,
         "opacity": layer.opacity,
         "generator_info": layer.generator_info,
+        "pen_width_mm": layer.pen_width_mm,
     }
 
 
@@ -120,6 +121,15 @@ def _dict_to_canvas(data: dict[str, Any]) -> Canvas:
     )
 
 
+def _pen_width(value: Any) -> float | None:
+    """A saved pen width, or None when absent / not a positive number."""
+    try:
+        width = float(value)
+    except (TypeError, ValueError):
+        return None
+    return width if width > 0 else None
+
+
 def _dict_to_layer(data: dict[str, Any]) -> Layer:
     raw_paths = data.get("paths", [])
     paths: list[Polyline] = [
@@ -133,6 +143,7 @@ def _dict_to_layer(data: dict[str, Any]) -> Layer:
         locked=data.get("locked", False),
         opacity=data.get("opacity", 1.0),
         generator_info=data.get("generator_info"),
+        pen_width_mm=_pen_width(data.get("pen_width_mm")),
     )
     # Restore the original UUID if present
     if "id" in data:

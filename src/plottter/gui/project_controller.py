@@ -256,6 +256,19 @@ class ProjectController(QObject):
             )
             self._undo_stack.push(cmd)
 
+    def set_layer_pen_width(self, layer_id: str, width_mm: float | None) -> None:
+        """Set a layer's pen width in mm, or None for the default (undoable)."""
+        layer = self._project.get_layer(layer_id)
+        if layer is not None:
+            if width_mm is not None:
+                from plottter.color.palette import MAX_PEN_WIDTH_MM, MIN_PEN_WIDTH_MM
+                width_mm = max(MIN_PEN_WIDTH_MM, min(MAX_PEN_WIDTH_MM, float(width_mm)))
+            from plottter.gui.commands import SetLayerPropertyCommand
+            cmd = SetLayerPropertyCommand(
+                self, layer_id, "pen_width_mm", width_mm, layer.pen_width_mm, "Set Pen Width"
+            )
+            self._undo_stack.push(cmd)
+
     def set_layer_visible(self, layer_id: str, visible: bool) -> None:
         layer = self._project.get_layer(layer_id)
         if layer is not None:

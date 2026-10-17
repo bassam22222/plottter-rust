@@ -25,6 +25,11 @@ from plottter.gui.dialogs.export import ExportDialog
 from plottter.gui.project_controller import ProjectController
 
 
+def _count_text(path_count: int, pen_width_mm: float | None) -> str:
+    """Row badge: path count, plus the pen width when the layer has one."""
+    return f"[{path_count}] {pen_width_mm:g} mm" if pen_width_mm else f"[{path_count}]"
+
+
 def _color_swatch_icon(hex_color: str, size: int = 16) -> QIcon:
     pixmap = QPixmap(size, size)
     pixmap.fill(QColor(hex_color))
@@ -45,16 +50,18 @@ class _LayerItem(QWidget):
         controller: ProjectController,
         opacity: float = 1.0,
         parent: QWidget | None = None,
+        pen_width_mm: float | None = None,
     ) -> None:
         super().__init__(parent)
         self.layer_id = layer_id
         self._controller = controller
         self._edit_original_name = ""
         self._editing = False  # explicit flag — more reliable than Qt isVisible()
-        self._setup_ui(layer_name, layer_color, visible, locked, path_count, opacity)
+        self._setup_ui(layer_name, layer_color, visible, locked, path_count, opacity, pen_width_mm)
 
     def _setup_ui(
-        self, name: str, color: str, visible: bool, locked: bool, path_count: int, opacity: float = 1.0
+        self, name: str, color: str, visible: bool, locked: bool, path_count: int,
+        opacity: float = 1.0, pen_width_mm: float | None = None,
     ) -> None:
         layout = QHBoxLayout(self)
         layout.setContentsMargins(4, 2, 4, 2)
@@ -65,7 +72,10 @@ class _LayerItem(QWidget):
         self._color_btn.setIcon(_color_swatch_icon(color))
         self._color_btn.setIconSize(QSize(14, 14))
         self._color_btn.setFixedSize(22, 22)
-        self._color_btn.setToolTip("Change layer color")
+        self._color_btn.setToolTip(
+            "Change layer color (right-click the layer → Set Pen… to pick a pen\n"
+            "and its line width)"
+        )
         self._color_btn.clicked.connect(self._on_color_click)
         layout.addWidget(self._color_btn)
 
@@ -97,7 +107,8 @@ class _LayerItem(QWidget):
         layout.addWidget(self._name_edit, stretch=1)
 
         # Path count badge
-        self._count_label = QLabel(f"[{path_count}]")
+        self._count_label = QLabel(_count_text(path_count, pen_width_mm))
+        self._count_label.setToolTip("Paths in this layer, and its pen width when set")
         self._count_label.setStyleSheet("color: palette(placeholderText); font-size: 10px;")
         layout.addWidget(self._count_label)
 
@@ -233,7 +244,10 @@ class _LayerItem(QWidget):
     def _on_name_edited(self) -> None:
         self._exit_edit_mode(save=True)
 
-    def update_from_layer(self, name: str, color: str, visible: bool, locked: bool, path_count: int, opacity: float = 1.0) -> None:
+    def update_from_layer(
+        self, name: str, color: str, visible: bool, locked: bool, path_count: int,
+        opacity: float = 1.0, pen_width_mm: float | None = None,
+    ) -> None:
         self._name_label.setText(name)
         # Keep the (hidden) edit field in sync so a subsequent double-click
         # starts from the latest name even if the model was updated externally.
@@ -245,7 +259,7 @@ class _LayerItem(QWidget):
         self._vis_btn.setText("👁" if visible else "◻")
         self._locked = locked
         self._lock_btn.setText("🔒" if locked else "🔓")
-        self._count_label.setText(f"[{path_count}]")
+        self._count_label.setText(_count_text(path_count, pen_width_mm))
         slider_val = round(opacity * 100)
         self._opacity_slider.blockSignals(True)
         self._opacity_slider.setValue(slider_val)
@@ -384,7 +398,7 @@ class LayerPanel(QWidget):
             widget = _LayerItem(
                 layer.id, layer.name, layer.color, layer.visible,
                 layer.locked, layer.path_count(), self._controller,
-                opacity=layer.opacity,
+                opacity=layer.opacity, pen_width_mm=layer.pen_width_mm,
             )
             item.setSizeHint(widget.sizeHint())
             item.setData(Qt.ItemDataRole.UserRole, layer.id)
@@ -421,7 +435,8 @@ class LayerPanel(QWidget):
                 layer = self._controller.get_layer(layer_id)
                 if layer and isinstance(widget, _LayerItem):
                     widget.update_from_layer(
-                        layer.name, layer.color, layer.visible, layer.locked, layer.path_count(), layer.opacity
+                        layer.name, layer.color, layer.visible, layer.locked, layer.path_count(),
+                        layer.opacity, layer.pen_width_mm,
                     )
                 break
 
@@ -535,6 +550,8 @@ class LayerPanel(QWidget):
         menu = QMenu(self)
         rename_action = menu.addAction("Rename")
         color_action = menu.addAction("Change Color")
+        pen_action = menu.addAction("Set Pen…")
+        pen_action.setToolTip("Choose a pen from a palette: its colour and line width")
         menu.addSeparator()
         export_action = menu.addAction("Export Layer")
         action = menu.exec(self._list.mapToGlobal(pos))
@@ -542,6 +559,8 @@ class LayerPanel(QWidget):
             self._rename_layer(layer_id)
         elif action == color_action:
             self._change_layer_color(layer_id)
+        elif action == pen_action:
+            self._set_layer_pen(layer_id)
         elif action == export_action:
             self._export_layer(layer_id)
 
@@ -560,6 +579,26 @@ class LayerPanel(QWidget):
         new_color = QColorDialog.getColor(QColor(layer.color), self, "Layer Color")
         if new_color.isValid():
             self._controller.set_layer_color(layer_id, new_color.name())
+
+    def _set_layer_pen(self, layer_id: str) -> None:
+        """Set Pen…: colour and pen width from :class:`PenDialog`, one undo step."""
+        from plottter.gui.dialogs.pen_dialog import PenDialog
+
+        layer = self._controller.get_layer(layer_id)
+        if layer is None:
+            return
+        dlg = PenDialog(
+            layer.color, layer.pen_width_mm, self._default_pen_width_mm(), parent=self
+        )
+        if dlg.exec() != PenDialog.DialogCode.Accepted:
+            return
+        apply_pen(self._controller, layer_id, dlg.get_color(), dlg.get_width_mm())
+
+    def _default_pen_width_mm(self) -> float:
+        """View → Preview Pen Width, as the main window's canvas has it."""
+        canvas = getattr(self.window(), "_canvas", None)
+        getter = getattr(canvas, "get_preview_pen_width_mm", None)
+        return float(getter()) if callable(getter) else 0.3
 
     def _export_layer(self, layer_id: str) -> None:
         layer = self._controller.get_layer(layer_id)
@@ -591,3 +630,22 @@ class LayerPanel(QWidget):
             QMessageBox.information(self, "Export Layer", f"Exported '{layer.name}' to {path}")
         except Exception as exc:
             QMessageBox.critical(self, "Export Error", str(exc))
+
+
+def apply_pen(
+    controller: ProjectController, layer_id: str, color: str, width_mm: float | None
+) -> None:
+    """Give a layer a pen's colour and width as a single undo step ("Set Pen")."""
+    layer = controller.get_layer(layer_id)
+    if layer is None:
+        return
+    colour_changed = color.lower() != layer.color.lower()
+    width_changed = width_mm != layer.pen_width_mm
+    if not (colour_changed or width_changed):
+        return
+    controller.undo_stack.beginMacro("Set Pen")
+    if colour_changed:
+        controller.set_layer_color(layer_id, color)
+    if width_changed:
+        controller.set_layer_pen_width(layer_id, width_mm)
+    controller.undo_stack.endMacro()

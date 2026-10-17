@@ -86,7 +86,7 @@ class _AnimationMixin:
             for polyline in layer.paths:
                 if len(polyline) >= 2:
                     self._anim_all_paths.append(
-                        (layer.color, layer.opacity, list(polyline))
+                        (layer.color, layer.opacity, layer.pen_width_mm, list(polyline))
                     )
         # Fresh path set ⇒ nothing completed yet (spec §8.4).
         self._anim_done_paths = {}
@@ -94,7 +94,8 @@ class _AnimationMixin:
     def _anim_append_done(self, idx: int) -> None:
         """Bake completed path ``idx`` into the per-colour done cache (spec §8.4).
 
-        Each ``(color, opacity)`` combination keeps one ``QPainterPath``; the
+        Each ``(color, opacity, pen width)`` combination keeps one
+        ``QPainterPath`` (pen width None = the global preview width); the
         path's polyline is appended as a disconnected subpath in insertion
         order. When jitter is enabled the points are displaced with the baked
         approach of §6.4 — a deterministic normal sample seeded by the
@@ -103,10 +104,10 @@ class _AnimationMixin:
         """
         if not 0 <= idx < len(self._anim_all_paths):
             return
-        color_str, opacity, polyline = self._anim_all_paths[idx]
+        color_str, opacity, width_mm, polyline = self._anim_all_paths[idx]
         if len(polyline) < 2:
             return
-        key = (color_str, opacity)
+        key = (color_str, opacity, width_mm)
         path = self._anim_done_paths.get(key)
         if path is None:
             path = QPainterPath()
@@ -185,7 +186,7 @@ class _AnimationMixin:
                 completed = True
                 break
 
-            current_polyline = self._anim_all_paths[self._anim_current_path][2]
+            current_polyline = self._anim_all_paths[self._anim_current_path][3]
             next_pt = self._anim_current_point + 1
 
             if next_pt >= len(current_polyline):

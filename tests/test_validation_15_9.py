@@ -309,11 +309,12 @@ class TestAnimationRebuildPaths:
         assert len(widget._anim_all_paths) == 3
 
     def test_rebuild_path_tuples_have_color_opacity_polyline(self, canvas_widget):
-        """Each item in _anim_all_paths is (color, opacity, polyline)."""
+        """Each item in _anim_all_paths is (color, opacity, pen width, polyline)."""
         canvas_widget._rebuild_anim_paths()
         assert canvas_widget._anim_all_paths
         for item in canvas_widget._anim_all_paths:
-            color, opacity, polyline = item
+            color, opacity, width_mm, polyline = item
+            assert width_mm is None or width_mm > 0
             assert isinstance(color, str)
             assert 0.0 <= opacity <= 1.0
             assert isinstance(polyline, list)

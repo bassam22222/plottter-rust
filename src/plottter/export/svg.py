@@ -84,8 +84,12 @@ def _layer_group(
     layer: Layer,
     stroke_width: float = 0.3,
 ) -> svgwrite.container.Group:
-    """Build a <g> element with all polylines from *layer*."""
-    group_attrs = {"stroke-width": f"{stroke_width:.3f}mm"}
+    """Build a <g> element with all polylines from *layer*.
+
+    Stroked at the layer's pen width when it has one, else *stroke_width*.
+    """
+    width = getattr(layer, "pen_width_mm", None) or stroke_width
+    group_attrs = {"stroke-width": f"{width:.3f}mm"}
     # Single-tap dot layers (e.g. Pointillist 'point' style) carry the pen tip
     # diameter as a render hint: stroke them at that true width with round caps
     # so each near-zero-length tap renders as a real dot at its physical size.
@@ -285,9 +289,10 @@ def export_layer_specs_svg(
         safe_id = _safe_xml_id(spec.name)
         # Escape XML attribute special characters in the label.
         label = spec.name.replace("&", "&amp;").replace('"', "&quot;")
-        # Single-tap dot layers carry a pen tip diameter hint: stroke them at
-        # that true width with round caps so each tap renders as a real dot.
-        sw_mm = stroke_width
+        # The layer's pen width when it has one.  Single-tap dot layers carry
+        # a pen tip diameter hint: stroke them at that true width with round
+        # caps so each tap renders as a real dot.
+        sw_mm = getattr(spec, "pen_width_mm", None) or stroke_width
         linecap_attr = ""
         gen_info = getattr(spec, "generator_info", None)
         if isinstance(gen_info, dict):

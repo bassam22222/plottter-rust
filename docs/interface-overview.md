@@ -208,6 +208,7 @@ into a single layer (all their paths are combined).
 
 - Rename
 - Change Color
+- Set Pen… (pick a pen from a palette: its colour and line width — see [Pens and pen widths](layers-and-colors.md#pens-and-pen-widths))
 - Export Layer (opens the Export dialog for that layer only)
 
 ---

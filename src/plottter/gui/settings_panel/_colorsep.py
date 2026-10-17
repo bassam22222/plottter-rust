@@ -104,8 +104,9 @@ def _compute_separation(
     makes K-Means learn its colours from non-edge pixels — see
     :mod:`plottter.color.edge_aware`.  Returns a dict with
     ``results`` (list of (mask, hex)), ``layer_names``, ``preprocessed`` (the
-    image cached as each layer's src_img), and ``cmyk_raw_rgb`` (the RGB input
-    for CMYK so the panel can refresh K Amount later, else None).
+    image cached as each layer's src_img), ``cmyk_raw_rgb`` (the RGB input
+    for CMYK so the panel can refresh K Amount later, else None) and, for
+    Custom Palette, ``pen_width_mm`` (the palette's pen width or None).
     """
     from plottter.io.image_import import downscale_to_max_pixels, preprocess
 
@@ -177,6 +178,7 @@ def _compute_separation(
             from plottter.color import edge_aware_reassign
             results = edge_aware_reassign(raw_rgb, results)
         layer_names = [f"Pen: {color}" for _, color in results]
+        payload["pen_width_mm"] = palette.width_mm
     else:
         results, layer_names = [], []
     payload["results"] = results
@@ -943,7 +945,8 @@ class _ColorSepMixin:
             self._cmyk_raw_rgb = payload["cmyk_raw_rgb"]
             self._last_sep_method = "CMYK"
         self._apply_separation_results(
-            payload["results"], payload["layer_names"], method, payload["preprocessed"]
+            payload["results"], payload["layer_names"], method, payload["preprocessed"],
+            pen_width_mm=payload.get("pen_width_mm"),
         )
 
     def _on_separation_error(
@@ -1115,8 +1118,13 @@ class _ColorSepMixin:
         layer_names: list,
         method: str,
         preprocessed: "np.ndarray",
+        pen_width_mm: float | None = None,
     ) -> None:
-        """Create layers from separation results (called from both sync and async paths)."""
+        """Create layers from separation results (called from both sync and async paths).
+
+        *pen_width_mm* (the Custom Palette's pen width, if it has one) is given
+        to every new layer.
+        """
         # "Skip near-white layer" filter — drops the layer(s) whose representative
         # colour is essentially white.  Only applied for partitioning separators
         # where a white layer is a real risk (K-Means / Luminance / Custom
@@ -1141,6 +1149,7 @@ class _ColorSepMixin:
             layer = Layer(
                 name=display_name,
                 color=hex_color,
+                pen_width_mm=pen_width_mm,
                 generator_info={
                     "type": "color_separation",
                     "method": method,

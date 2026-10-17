@@ -80,8 +80,9 @@ class KnockoutDialog(QDialog):
         for i, layer in enumerate(layers):
             if layer.id == target_id:
                 continue
+            width = f" · {layer.pen_width_mm:g} mm" if layer.pen_width_mm else ""
             item = QListWidgetItem(
-                self._swatch(layer.color), f"{layer.name}  ({layer.path_count()} paths)"
+                self._swatch(layer.color), f"{layer.name}  ({layer.path_count()} paths{width})"
             )
             item.setData(Qt.ItemDataRole.UserRole, layer.id)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
@@ -120,9 +121,13 @@ class KnockoutDialog(QDialog):
         self._pen_spin.setSingleStep(0.05)
         self._pen_spin.setDecimals(2)
         self._pen_spin.setSuffix(" mm")
-        self._pen_spin.setToolTip("Line width of your pens (both layers).")
+        self._pen_spin.setToolTip(
+            "Line width used for layers that have no pen width of their own\n"
+            "(set one with Set Pen… in the layer panel). Layers with one use it:\n"
+            "the lines stay half of each pen's width plus the gap apart."
+        )
         self._pen_spin.setValue(settings.value("pen_width_mm", default_pen_width_mm, type=float))
-        form.addRow("Pen width:", self._pen_spin)
+        form.addRow("Default pen width:", self._pen_spin)
 
         self._gap_spin = QDoubleSpinBox()
         self._gap_spin.setRange(0.0, 5.0)
@@ -208,10 +213,14 @@ class KnockoutDialog(QDialog):
         return ids
 
     def get_params(self) -> dict:
-        """``model``, ``radius_mm``, ``keep`` and ``min_length_mm`` for the worker."""
+        """``model``, ``default_pen_mm``, ``gap_mm``, ``keep`` and
+        ``min_length_mm``.  The spacing per cover layer is
+        :func:`~plottter.processing.knockout.knockout_radius` of the two
+        layers' pen widths (``default_pen_mm`` for a layer without one)."""
         return {
             "model": self.COVERAGE[self._coverage_combo.currentText()],
-            "radius_mm": self._pen_spin.value() + self._gap_spin.value(),
+            "default_pen_mm": self._pen_spin.value(),
+            "gap_mm": self._gap_spin.value(),
             "keep": self.KEEP[self._keep_combo.currentText()],
             "min_length_mm": self._min_len_spin.value(),
         }

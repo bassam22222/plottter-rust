@@ -501,13 +501,13 @@ class _KnockoutWorker(QThread):
     def __init__(
         self,
         paths: list[Polyline],
-        cover_paths: list[Polyline],
+        covers: list[tuple[list[Polyline], float]],
         params: dict,
         parent=None,
     ) -> None:
         super().__init__(parent)
         self._paths = paths
-        self._cover_paths = cover_paths
+        self._covers = covers  # (paths, radius_mm) per cover layer
         self._params = params
         self._cancelled = False
 
@@ -516,12 +516,10 @@ class _KnockoutWorker(QThread):
 
     def run(self) -> None:
         try:
-            from plottter.processing.knockout import coverage_region, trim_paths
+            from plottter.processing.knockout import coverage_region_for_layers, trim_paths
 
             self.progress.emit(0)
-            region = coverage_region(
-                self._cover_paths, self._params["model"], self._params["radius_mm"]
-            )
+            region = coverage_region_for_layers(self._covers, self._params["model"])
             if self._cancelled:
                 self.cancelled.emit()
                 return

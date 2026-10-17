@@ -172,7 +172,7 @@ Join enabled on appropriate inputs, additionally ≥30% on top).
 
 Shapes inside shapes are handled the way a font does it: a ring inside a filled shape is a hole (the counters of "B", "8", "o" stay empty), and a ring inside that hole is filled again. Open paths are never filled and stay on the layer as they are.
 
-- **Spacing** — distance between fill lines. Set it to roughly your pen's line width for a solid look; larger values give visible hatching.
+- **Spacing** — distance between fill lines. Set it to roughly your pen's line width for a solid look; larger values give visible hatching. When the layer has a pen width (right-click → Set Pen…), **Match pen** sets the spacing to 0.8 × that width.
 - **Close gaps up to** — a path counts as closed when its start and end are at most this far apart (default 0.05 mm). Raise it for hand-drawn loops that don't quite meet.
 - **Output** — *Add fill to layer* keeps everything and adds the fill; *Replace outlines with fill* removes the closed outlines (open paths stay); *Put fill on a new layer* leaves the layer alone and creates "‹name› fill" in the same colour, so you can draw the fill with a different pen (or skip it) at plot time.
 
@@ -183,7 +183,7 @@ The result is undoable. Fill *before* optimizing: Optimize merges nearby path en
 Select the layer to trim, then tick the layers it should give way to. The layers below it in the layer list are ticked by default — they are plotted later, on top of it.
 
 - **Under: Their lines** trims only where their strokes actually are, so a hatched layer lets this one show between its lines. **Their closed shapes** trims the whole inside of every closed shape (text, filled blocks, buildings) however it is filled; holes such as letter counters stay open.
-- **Pen width** and **Gap** — lines are kept *pen width + gap* apart, centre to centre, so with both pens at that width the inks are *gap* apart. The pen width starts at View › Preview Pen Width. A gap of 0.2–0.3 mm absorbs registration slop and ink spread.
+- **Default pen width** and **Gap** — lines are kept *half of each pen's width + gap* apart, centre to centre, so the inks are *gap* apart. Each layer uses its own pen width (right-click → Set Pen…); the default pen width, which starts at View › Preview Pen Width, covers layers without one. A gap of 0.2–0.3 mm absorbs registration slop and ink spread.
 - **Action: Keep only what's under them** does the opposite — the other layers become a mask, and only the parts of this layer under them remain.
 - **Drop pieces shorter than** — removes the crumbs left where a line only grazes another layer.
 

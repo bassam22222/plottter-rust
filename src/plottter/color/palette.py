@@ -9,6 +9,10 @@ from pathlib import Path
 
 _HEX_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 
+#: Range of pen widths a palette or layer may carry (mm).
+MIN_PEN_WIDTH_MM = 0.05
+MAX_PEN_WIDTH_MM = 5.0
+
 
 @dataclass(frozen=True)
 class PenPalette:
@@ -26,12 +30,15 @@ class PenPalette:
         description: Optional one-line description for the picker tooltip.
         source: Optional URL or note documenting where the colors came
             from (e.g. "Copic.com 2024 catalogue, B-row").
+        width_mm: Optional line width of the pens in the set (mm).  A layer
+            given a pen from this palette takes this width; None = unknown.
     """
 
     name: str
     colors: tuple[str, ...]
     description: str = ""
     source: str = ""
+    width_mm: float | None = None
 
     def __post_init__(self) -> None:
         if not self.colors:
@@ -41,6 +48,11 @@ class PenPalette:
                 raise ValueError(f"PenPalette {self.name!r}: invalid hex {c!r}")
         # Normalise to uppercase for stable equality + JSON round-trip.
         object.__setattr__(self, "colors", tuple(c.upper() for c in self.colors))
+        if self.width_mm is not None and not (MIN_PEN_WIDTH_MM <= self.width_mm <= MAX_PEN_WIDTH_MM):
+            raise ValueError(
+                f"PenPalette {self.name!r}: pen width {self.width_mm!r} mm is outside "
+                f"{MIN_PEN_WIDTH_MM}–{MAX_PEN_WIDTH_MM} mm"
+            )
 
     @property
     def count(self) -> int:
@@ -48,12 +60,15 @@ class PenPalette:
 
 
 def palette_to_dict(p: PenPalette) -> dict:
-    return {
+    d = {
         "name": p.name,
         "colors": list(p.colors),
         "description": p.description,
         "source": p.source,
     }
+    if p.width_mm is not None:
+        d["width_mm"] = p.width_mm
+    return d
 
 
 def palette_from_dict(d: dict) -> PenPalette:
@@ -62,6 +77,7 @@ def palette_from_dict(d: dict) -> PenPalette:
         colors=tuple(str(c) for c in d["colors"]),
         description=str(d.get("description", "")),
         source=str(d.get("source", "")),
+        width_mm=float(d["width_mm"]) if d.get("width_mm") is not None else None,
     )
 
 

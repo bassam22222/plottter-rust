@@ -115,7 +115,8 @@ def _build_parser() -> argparse.ArgumentParser:
         type=float,
         default=0.3,
         metavar="MM",
-        help="SVG stroke width in mm (default: 0.3).",
+        help="SVG stroke width in mm for layers without a pen width of their own "
+        "(default: 0.3).",
     )
     parser.add_argument(
         "--registration-marks",

@@ -25,6 +25,27 @@ from plottter.models import Polyline
 #: Coverage models, in the order the dialog lists them.
 COVERAGE_MODELS: tuple[str, ...] = ("Lines", "Shapes")
 
+
+def knockout_radius(target_width_mm: float, cover_width_mm: float, gap_mm: float) -> float:
+    """Centre-line spacing that leaves *gap_mm* of clear paper between two
+    pens: half of each pen's line plus the gap."""
+    return target_width_mm / 2.0 + cover_width_mm / 2.0 + gap_mm
+
+
+def coverage_region_for_layers(
+    covers: "list[tuple[list[Polyline], float]]", model: str
+):
+    """Union of :func:`coverage_region` over ``(paths, radius_mm)`` pairs —
+    one per cover layer, each grown by its own spacing."""
+    import shapely
+    from shapely.geometry import Polygon
+
+    regions = [coverage_region(paths, model, radius) for paths, radius in covers]
+    regions = [r for r in regions if not r.is_empty]
+    if not regions:
+        return Polygon()
+    return regions[0] if len(regions) == 1 else shapely.union_all(regions)
+
 #: Side length of the tiles the region is cut into (mm).  Keeps per-path
 #: work local when a dense cover unions into one huge polygon with
 #: thousands of holes.

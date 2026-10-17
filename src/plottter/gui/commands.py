@@ -130,7 +130,7 @@ class SetLayerPathsCommand(QUndoCommand):
 class SetLayerPropertyCommand(QUndoCommand):
     """Change a single named property of a layer.
 
-    Supports: name, color, visible, locked, opacity.
+    Supports: name, color, visible, locked, opacity, pen_width_mm.
     """
 
     def __init__(

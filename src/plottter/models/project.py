@@ -67,14 +67,19 @@ class Project:
         """Combine paths from multiple layers into a new layer (not added to project)."""
         combined_paths: list[Polyline] = []
         first_color = "#000000"
+        first_width: float | None = None
         found_first = False
         for layer in self.layers:
             if layer.id in layer_ids:
                 combined_paths.extend(copy.deepcopy(layer.paths))
                 if not found_first:
                     first_color = layer.color
+                    first_width = layer.pen_width_mm
                     found_first = True
-        merged = Layer(name="Merged Layer", color=first_color, paths=combined_paths)
+        merged = Layer(
+            name="Merged Layer", color=first_color, paths=combined_paths,
+            pen_width_mm=first_width,
+        )
         return merged
 
     # ------------------------------------------------------------------

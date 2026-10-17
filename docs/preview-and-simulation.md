@@ -26,7 +26,9 @@ you zoom in or out.
 ### Preview pen width
 
 Each pen's preview stroke width is configurable. Open **View › Preview Pen Width**
-(or use the inline canvas control) to pick a width in mm. The **Marker** preset
+(or use the inline canvas control) to pick a width in mm. Layers with a pen width of
+their own (right-click a layer → **Set Pen…**) are drawn at that width instead — see
+[Pens and pen widths](layers-and-colors.md#pens-and-pen-widths). The **Marker** preset
 emulates a thicker felt-tip marker (~1.2 mm) — useful when previewing plots that
 will use thick pens, since the default thin preview can make spacing look more
 generous than it'll actually plot.

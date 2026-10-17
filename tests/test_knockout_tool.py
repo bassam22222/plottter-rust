@@ -62,13 +62,18 @@ class TestKnockoutDialog:
         dlg._layer_list.item(0).setCheckState(Qt.CheckState.Checked)
         assert ok.isEnabled()
 
-    def test_radius_is_pen_plus_gap(self, qtbot):
+    def test_params_carry_default_pen_and_gap(self, qtbot):
+        from plottter.processing.knockout import knockout_radius
+
         layers = _layers()
         dlg = self._dlg(qtbot, layers, layers[1].id)
         dlg._pen_spin.setValue(0.5)
         dlg._gap_spin.setValue(0.25)
         params = dlg.get_params()
-        assert params["radius_mm"] == pytest.approx(0.75)
+        assert params["default_pen_mm"] == pytest.approx(0.5)
+        assert params["gap_mm"] == pytest.approx(0.25)
+        # Same pen on both layers: half + half + gap = pen + gap.
+        assert knockout_radius(0.5, 0.5, 0.25) == pytest.approx(0.75)
         assert params["model"] in ("Lines", "Shapes")
         assert params["keep"] in ("outside", "inside")
 
@@ -122,7 +127,11 @@ def _run(win, qtbot, timeout: float = 10.0) -> None:
     pytest.fail("knockout worker did not finish")
 
 
-_SHAPES = {"model": "Shapes", "radius_mm": 1.0, "keep": "outside", "min_length_mm": 0.3}
+# Default pen 0.8 on both layers + gap 0.2 → spacing 0.4 + 0.4 + 0.2 = 1.0 mm.
+_SHAPES = {
+    "model": "Shapes", "default_pen_mm": 0.8, "gap_mm": 0.2,
+    "keep": "outside", "min_length_mm": 0.3,
+}
 
 
 class TestKnockoutHandler:
@@ -148,6 +157,18 @@ class TestKnockoutHandler:
         _run(win, qtbot)
         ctrl.undo_stack.undo()
         assert ctrl.get_layer(layers[1].id).paths == [_LINE]
+
+    def test_each_layer_uses_its_own_pen_width(self, qtbot, monkeypatch):
+        """Target pen 0.4, cover pen 2.0, gap 0.2 → spacing 0.2 + 1.0 + 0.2."""
+        win, ctrl, layers = _setup(qtbot, monkeypatch, _SHAPES)
+        ctrl.get_layer(layers[1].id).pen_width_mm = 0.4
+        ctrl.get_layer(layers[2].id).pen_width_mm = 2.0
+        _run(win, qtbot)
+        runs = ctrl.get_layer(layers[1].id).paths
+        assert [(r[0], r[-1]) for r in runs] == [
+            ((10.0, 50.0), (78.6, 50.0)),
+            ((121.4, 50.0), (190.0, 50.0)),
+        ]
 
     def test_menu_action_exists(self, qtbot, monkeypatch):
         win, _, _ = _setup(qtbot, monkeypatch, _SHAPES)

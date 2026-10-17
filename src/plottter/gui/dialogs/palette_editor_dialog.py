@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import (
     QColorDialog,
     QDialog,
     QDialogButtonBox,
+    QDoubleSpinBox,
     QFormLayout,
     QHBoxLayout,
     QLabel,
@@ -22,7 +23,12 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from plottter.color.palette import PenPalette, save_user_palette
+from plottter.color.palette import (
+    MAX_PEN_WIDTH_MM,
+    MIN_PEN_WIDTH_MM,
+    PenPalette,
+    save_user_palette,
+)
 
 _HEX_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 
@@ -62,6 +68,7 @@ class PaletteEditorDialog(QDialog):
         if initial is not None:
             self._name_edit.setText(initial.name)
             self._desc_edit.setText(initial.description)
+            self._width_spin.setValue(initial.width_mm or 0.0)
             for color in initial.colors:
                 self._append_color_row(color)
 
@@ -84,6 +91,20 @@ class PaletteEditorDialog(QDialog):
         self._desc_edit = QLineEdit()
         self._desc_edit.setPlaceholderText("Optional one-line description")
         form.addRow("Description:", self._desc_edit)
+
+        self._width_spin = QDoubleSpinBox()
+        # The minimum (0) reads "Not set"; real widths start at MIN_PEN_WIDTH_MM.
+        self._width_spin.setRange(0.0, MAX_PEN_WIDTH_MM)
+        self._width_spin.setSingleStep(0.05)
+        self._width_spin.setDecimals(2)
+        self._width_spin.setSuffix(" mm")
+        self._width_spin.setSpecialValueText("Not set")
+        self._width_spin.setToolTip(
+            "Line width of the pens in this set. A layer given one of these pens\n"
+            "(Set Pen… in the layer panel, or Color Separation → Custom Palette)\n"
+            "is drawn, exported and spaced at this width."
+        )
+        form.addRow("Pen width:", self._width_spin)
 
         layout.addLayout(form)
 
@@ -251,10 +272,12 @@ class PaletteEditorDialog(QDialog):
             )
             return
 
+        width = self._width_spin.value()
         palette = PenPalette(
             name=name,
             colors=tuple(colors),
             description=self._desc_edit.text().strip(),
+            width_mm=max(width, MIN_PEN_WIDTH_MM) if width > 0 else None,
         )
         save_user_palette(palette)
         self._result_palette = palette

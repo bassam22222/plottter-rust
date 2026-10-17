@@ -18,7 +18,15 @@ class Layer:
     locked: bool = False
     opacity: float = 1.0
     generator_info: dict[str, Any] | None = None
+    #: Line width of the pen that plots this layer (mm), or None when not
+    #: set — then the canvas uses View → Preview Pen Width and SVG export the
+    #: export dialog's stroke width.  See :func:`effective_pen_width_mm`.
+    pen_width_mm: float | None = None
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
+
+    def effective_pen_width_mm(self, default_mm: float) -> float:
+        """This layer's pen width, or *default_mm* when none is set."""
+        return self.pen_width_mm if self.pen_width_mm else default_mm
 
     def path_count(self) -> int:
         """Return the number of paths in this layer."""
