@@ -22,7 +22,9 @@ SUPPORTED_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".webp", ".gif"})
 def load_image(filepath: str) -> np.ndarray:
     """Load an image file as an RGB numpy array (H × W × 3, uint8).
 
-    Supports JPG, PNG, WebP, and GIF via Pillow.
+    Supports JPG, PNG, WebP, and GIF via Pillow.  The EXIF orientation tag is
+    applied, so a phone photo comes in the way it was taken: phones save the
+    sensor's pixels as they are and record the camera's rotation in that tag.
     Raises ImageImportError with a descriptive message on failure.
     """
     import os
@@ -42,6 +44,13 @@ def load_image(filepath: str) -> np.ndarray:
         raise ImageImportError(f"File not found: {filepath}")
     except Exception as exc:
         raise ImageImportError(f"Failed to load image '{filepath}': {exc}") from exc
+
+    try:
+        from PIL import ImageOps
+
+        pil_img = ImageOps.exif_transpose(pil_img)
+    except Exception:
+        pass  # Unreadable EXIF: use the pixels as stored.
 
     # Ensure RGB; handles palette, RGBA, greyscale, etc.
     pil_img = pil_img.convert("RGB")

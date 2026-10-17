@@ -145,6 +145,43 @@ class TestLoadImage:
         img = load_image(path)
         assert img.shape == (80, 100, 3)  # H × W × 3
 
+    @staticmethod
+    def _phone_photo(path: str, orientation: int | None) -> None:
+        """A 60×40 (landscape as stored) JPEG with a red block in the stored
+        top-left corner, tagged with EXIF *orientation* like a phone camera."""
+        img = PILImage.new("RGB", (60, 40), "white")
+        img.paste((255, 0, 0), (0, 0, 20, 20))
+        exif = PILImage.Exif()
+        if orientation is not None:
+            exif[0x0112] = orientation
+        img.save(path, exif=exif.tobytes(), quality=95)
+
+    @staticmethod
+    def _red_corner(img: np.ndarray) -> str:
+        h, w = img.shape[:2]
+        corners = {
+            "top-left": img[5, 5], "top-right": img[5, w - 6],
+            "bottom-left": img[h - 6, 5], "bottom-right": img[h - 6, w - 6],
+        }
+        return next(k for k, px in corners.items() if px[0] > 200 and px[1] < 80)
+
+    @pytest.mark.parametrize(
+        ("orientation", "shape", "corner"),
+        [
+            (None, (40, 60, 3), "top-left"),
+            (1, (40, 60, 3), "top-left"),
+            (3, (40, 60, 3), "bottom-right"),  # held upside down
+            (6, (60, 40, 3), "top-right"),     # portrait: rotate 90° clockwise
+            (8, (60, 40, 3), "bottom-left"),   # rotate 90° anticlockwise
+        ],
+    )
+    def test_exif_orientation_is_applied(self, tmp_path, orientation, shape, corner):
+        path = str(tmp_path / "phone.jpg")
+        self._phone_photo(path, orientation)
+        img = load_image(path)
+        assert img.shape == shape
+        assert self._red_corner(img) == corner
+
 
 # ---------------------------------------------------------------------------
 # 6.3 — to_grayscale
