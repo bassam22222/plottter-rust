@@ -89,6 +89,17 @@ class PlotterTransport(ABC):
     def run_manual(self, command: str, settings: dict) -> None:
         """Run a one-off manual command (raise_pen / lower_pen / disable_xy / …)."""
 
+    @abstractmethod
+    def run_manual_paused(self, command: str, settings: dict, job_token: str) -> str:
+        """Run a manual command while the plot *job_token* is paused.
+
+        Only ``axidraw.PAUSE_SAFE_COMMANDS``.  Keeps the paused plot's resume
+        data matching where the carriage really is (Return Home → at home;
+        Release Motors → assumed at home, the user puts it back there), so
+        Resume continues from the right place.  Returns the job token to
+        resume with from now on.
+        """
+
     def cancel_job(self, job_token: Optional[str]) -> None:
         """Abandon a paused / in-flight job so the device frees up.
 
@@ -161,6 +172,12 @@ class LocalUsbTransport(PlotterTransport):
         from plottter.export.axidraw import run_manual_command
 
         run_manual_command(command, settings)
+
+    def run_manual_paused(self, command: str, settings: dict, job_token: str) -> str:
+        # The token is the resume SVG itself, so the updated one replaces it.
+        from plottter.export.axidraw import run_manual_while_paused
+
+        return run_manual_while_paused(command, job_token, settings)
 
 
 # ---------------------------------------------------------------------------
@@ -250,8 +267,11 @@ class NetworkTransport(PlotterTransport):
                 f"Could not reach the remote plotter at {self.base_url}: {exc.reason}"
             ) from exc
 
-    def _control(self, job_id: str, action: str) -> None:
-        status, data = self._request("POST", f"/jobs/{job_id}/control", {"action": action})
+    def _control(self, job_id: str, action: str, settings: Optional[dict] = None) -> None:
+        body: dict = {"action": action}
+        if settings is not None:
+            body["settings"] = settings
+        status, data = self._request("POST", f"/jobs/{job_id}/control", body)
         if status != 200:
             raise RemotePlotterError(data.get("error", f"control '{action}' failed ({status})"))
 
@@ -292,6 +312,24 @@ class NetworkTransport(PlotterTransport):
         if status != 200:
             raise RemotePlotterError(data.get("error", f"manual command failed ({status})"))
 
+    def run_manual_paused(self, command: str, settings: dict, job_token: str) -> str:
+        # The daemon holds the paused job and updates its resume data itself;
+        # the token (job id) doesn't change.
+        status, data = self._request(
+            "POST", "/manual", {"command": command, "settings": settings, "job_id": job_token}
+        )
+        if status == 409:
+            # A current daemon only refuses while a plot is *running*; refusing
+            # a paused one means it predates manual control during a pause.
+            raise RemotePlotterError(
+                "The remote plotter refused the command because a plot is paused. "
+                "Update plottter-daemon on the plotter host (git pull, then restart "
+                "the service) to use the manual controls during a pause."
+            )
+        if status != 200:
+            raise RemotePlotterError(data.get("error", f"manual command failed ({status})"))
+        return job_token
+
     def cancel_job(self, job_token: Optional[str]) -> None:
         """Stop a job on the daemon so the device is freed (best-effort)."""
         if not job_token:
@@ -329,7 +367,9 @@ class NetworkTransport(PlotterTransport):
         if resume:
             # svg_data is the resume token (= job id from a previous pause).
             job_id = svg_data
-            self._control(job_id, "resume")
+            # Send the current settings: pen heights may have been re-tuned
+            # during the pause.
+            self._control(job_id, "resume", settings)
         else:
             status, data = self._request("POST", "/jobs", {"svg": svg_data, "settings": settings})
             if status == 409:

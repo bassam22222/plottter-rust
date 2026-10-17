@@ -130,6 +130,100 @@ def run_manual_command(
         raise
 
 
+#: Manual commands allowed while a plot is paused.  Each keeps the paused
+#: plot's resume data true to where the carriage really is (see
+#: :func:`run_manual_while_paused`); anything else is refused.
+PAUSE_SAFE_COMMANDS: tuple[str, ...] = ("raise_pen", "lower_pen", "walk_home", "disable_xy")
+
+_PLOTDATA_RE = re.compile(r"<(?:svg:)?plotdata\b[^>]*>")
+_LAST_XY_RE = re.compile(r'\b(last_[xy])="[^"]*"')
+_LAST_XY_VALUES_RE = re.compile(r'\blast_([xy])="([^"]*)"')
+
+
+def mark_resume_at_home(resume_svg: str) -> str:
+    """Record in a paused plot's resume data that the carriage is at home.
+
+    pyaxidraw resumes by assuming the carriage is where the ``<plotdata>``
+    element's ``last_x`` / ``last_y`` (mm) say, then travelling to the pause
+    point.  After the motors have been released the real position is lost,
+    so the only trustworthy position is the home corner — the user puts the
+    carriage back there before resuming.  An SVG without plotdata is returned
+    unchanged (pyaxidraw couldn't resume it anyway).
+    """
+    def _zero(m: re.Match) -> str:
+        return _LAST_XY_RE.sub(lambda a: f'{a.group(1)}="0"', m.group(0))
+
+    return _PLOTDATA_RE.sub(_zero, resume_svg, count=1)
+
+
+def resume_is_at_home(resume_svg: str) -> bool:
+    """True if a paused plot's resume data puts the carriage at home."""
+    m = _PLOTDATA_RE.search(resume_svg)
+    if m is None:
+        return False
+    vals = dict(_LAST_XY_VALUES_RE.findall(m.group(0)))
+    try:
+        return abs(float(vals["x"])) < 1e-3 and abs(float(vals["y"])) < 1e-3
+    except (KeyError, ValueError):
+        return False
+
+
+def return_home_paused(resume_svg: str, settings: dict[str, Any]) -> str:
+    """Drive a paused plot's carriage home and return the updated resume SVG.
+
+    Uses pyaxidraw's ``resume_type="home"``, which moves from the position
+    recorded at the pause (no firmware position query needed) and rewrites
+    the resume data to say the carriage is at home, so a later resume
+    travels from home to the pause point.  No-op if already at home.
+    """
+    if resume_is_at_home(resume_svg):
+        return resume_svg
+    axidraw_module = _require_axidraw()
+    ad = axidraw_module.AxiDraw()
+    ad.plot_setup(resume_svg)
+    ad.options.mode = "resume"
+    ad.options.resume_type = "home"
+    ad.options.model = int(settings.get("model", 2))
+    ad.options.speed_penup = int(settings.get("speed_penup", 75))
+    ad.options.pen_pos_up = int(settings.get("pen_pos_up", 60))
+    ad.options.pen_pos_down = int(settings.get("pen_pos_down", 40))
+    port = settings.get("port")
+    if port:
+        ad.options.port = port
+    if bool(settings.get("preview", False)):
+        ad.options.preview = True
+    try:
+        return ad.plot_run(True)
+    except Exception as exc:
+        msg = str(exc)
+        if "unable to find" in msg.lower() or "no axidraw" in msg.lower():
+            raise AxiDrawConnectionError(
+                "AxiDraw device not found. Make sure the device is connected via USB "
+                "and powered on."
+            ) from exc
+        raise
+
+
+def run_manual_while_paused(command: str, resume_svg: str, settings: dict[str, Any]) -> str:
+    """Run a manual command on a paused plot; return the (updated) resume SVG.
+
+    - ``raise_pen`` / ``lower_pen``: the carriage doesn't move, so the resume
+      data is unchanged (resuming always raises the pen before travelling).
+    - ``walk_home``: :func:`return_home_paused`.
+    - ``disable_xy``: release the motors and :func:`mark_resume_at_home` —
+      the user must put the carriage back in the home corner before resuming.
+
+    Other commands raise ``ValueError``: they would move the carriage without
+    the resume data knowing.
+    """
+    if command not in PAUSE_SAFE_COMMANDS:
+        raise ValueError(f"{command!r} isn't available while a plot is paused")
+    if command == "walk_home":
+        return return_home_paused(resume_svg, settings)
+    run_manual_command(command, settings)
+    return mark_resume_at_home(resume_svg) if command == "disable_xy" else resume_svg
+
+
 def plot_svg_string(
     svg_data: str,
     settings: dict[str, Any],

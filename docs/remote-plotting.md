@@ -99,7 +99,11 @@ Everything in the dialog now talks to the remote plotter:
 - **Plot Now** sends the job. Progress updates as it plots; you can then **disconnect or step
   away** — the Pi finishes the plot on its own.
 - **Pause / Resume** and **Stop** work mid-plot. **Stop** also clears the job on the device, so
-  use it (rather than just closing) when you don't intend to resume.
+  use it (rather than just closing) when you don't intend to resume. While a plot is paused
+  the manual controls work too, so you can fix or re-seat a pen and re-tune its height before
+  resuming — see [Fixing a pen mid-plot](export-and-plotting.md#fixing-a-pen-mid-plot). This
+  needs a daemon from 2026-10-16 or later (`git pull` + restart the service on the Pi); an
+  older one refuses the commands and the dialog tells you to update it.
 - **Multi-color (pen swap):** with "Pause between layers" enabled, each layer is sent as its
   own job and you're prompted to swap the pen between them — you'll need to be present for the
   swaps, as with USB.

@@ -22,6 +22,8 @@ from plottter.export.transport import (
 
 _FAKE = Path(__file__).resolve().parent / "fakes" / "fake_plot_daemon.py"
 SVG1 = '<svg xmlns="http://www.w3.org/2000/svg"></svg>'
+#: The running fake daemon's state, for tests that inspect what it received.
+_FAKE_STATE: dict = {}
 
 
 def _load_daemon_module():
@@ -38,6 +40,7 @@ def daemon():
     token = "tok123"
     mod._Handler.state = mod._State(layer_seconds=0.4)  # fast plots
     mod._Handler.token = token
+    _FAKE_STATE["state"] = mod._Handler.state
     server = ThreadingHTTPServer(("127.0.0.1", 0), mod._Handler)
     port = server.server_address[1]
     th = threading.Thread(target=server.serve_forever, daemon=True)
@@ -240,3 +243,40 @@ def test_poll_recovers_from_brief_blip():
     outcome = t.plot_svg(SVG1, {})
     assert outcome.paused is False
     assert outcome.resume_svg is None
+
+
+# ---------------------------------------------------------------------------
+# Manual commands on a paused plot (specs/pause-manual-control.md)
+# ---------------------------------------------------------------------------
+
+
+def test_manual_on_paused_job_is_accepted_and_keeps_token(daemon):
+    url, token = daemon
+    t = NetworkTransport(url, token, poll_interval=0.1)
+    job = _pause_a_job(t)
+    for cmd in ("raise_pen", "lower_pen", "walk_home", "disable_xy"):
+        assert t.run_manual_paused(cmd, {"pen_pos_down": 33}, job) == job
+    calls = _FAKE_STATE["state"].manual_calls
+    assert [(c, st) for c, st, _ in calls] == [
+        ("raise_pen", "paused"), ("lower_pen", "paused"),
+        ("walk_home", "paused"), ("disable_xy", "paused"),
+    ]
+    assert calls[1][2] == {"pen_pos_down": 33}
+    # The job is still paused and resumable.
+    assert t.plot_svg(job, {}, resume=True).paused is False
+
+
+def test_resume_sends_current_settings(daemon):
+    url, token = daemon
+    t = NetworkTransport(url, token, poll_interval=0.1)
+    job = _pause_a_job(t)
+    assert t.plot_svg(job, {"pen_pos_down": 28}, resume=True).paused is False
+    assert _FAKE_STATE["state"].job["_settings"] == {"pen_pos_down": 28}
+
+
+def test_old_daemon_refusing_paused_manual_says_update(daemon, monkeypatch):
+    url, token = daemon
+    t = NetworkTransport(url, token)
+    monkeypatch.setattr(t, "_request", lambda *a, **k: (409, {"error": "busy"}))
+    with pytest.raises(RemotePlotterError, match="Update plottter-daemon"):
+        t.run_manual_paused("raise_pen", {}, "job_0001")

@@ -263,14 +263,17 @@ It is enabled automatically if pyaxidraw is not installed.
 
 ### Manual pen controls
 
-The Pen section of the dialog includes three manual-control buttons. Use these to position
-the pen before locking it into the holder:
+The Pen section of the dialog includes manual-control buttons. Use these to position
+the pen before locking it into the holder — or to fix a pen part-way through a plot (see
+[Fixing a pen mid-plot](#fixing-a-pen-mid-plot)):
 
 | Button | Action |
 |--------|--------|
 | **Raise Pen** | Lifts the carriage's pen mechanism to the current "Pen-up position" |
 | **Lower Pen** | Lowers it to the current "Pen-down position" — useful for checking the depth before clamping the pen |
 | **Release Motors** | Disengages the X/Y stepper motors so you can slide the carriage by hand to a starting location. The motors re-engage automatically on the next plot |
+| **Return Home** | Drives the carriage back to the home corner |
+| **− Less Pressure / More Pressure +** | Nudge the pen-down position a little and re-lower the pen, to dial in contact pressure by feel |
 
 **Typical pen-setup workflow:**
 
@@ -281,8 +284,27 @@ the pen before locking it into the holder:
 5. Slide the pen down inside the holder until it just touches the paper, then tighten the holder screw
 6. Click **Raise Pen** again, double-check the lifted height clears the paper, then **Plot Now**
 
-Buttons disable themselves during a plot job (and during another in-flight manual command)
-so you can't queue conflicting commands.
+Buttons disable themselves while a plot is running (and during another in-flight manual
+command) so you can't queue conflicting commands. They are available again as soon as the plot
+is **paused**.
+
+### Fixing a pen mid-plot
+
+If a pen skips, runs dry or needs re-seating, click **Pause** (or press the plotter's pause
+button). While the plot is paused you can use every manual control — **Raise Pen**, **Lower
+Pen**, the pressure buttons, and the Pen-up / Pen-down position fields — to remove the pen,
+put it back and re-tune its height. Then click **Resume**: the plot lifts the pen, travels back
+to where it stopped and carries on, using the pen heights you just set.
+
+The carriage can move during the pause too:
+
+- **Return Home** drives it to the home corner, out of your way. Resume travels from home back
+  to where the plot stopped.
+- **Release Motors** lets you slide it by hand, but then the plotter no longer knows where it
+  is. **Push it back into the home corner** (where it was when the plot started) before you
+  resume — Resume reminds you and asks first.
+
+This works the same over USB and with a [remote plotter](remote-plotting.md).
 
 ### Estimated plot time
 

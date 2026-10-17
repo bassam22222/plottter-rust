@@ -169,21 +169,40 @@ class _MultiLayerPlotWorker(QThread):
 
 
 class _ManualCommandWorker(QThread):
-    """Runs a one-off manual AxiDraw command (raise/lower pen, release motors)."""
+    """Runs a one-off manual AxiDraw command (raise/lower pen, release motors).
+
+    With ``paused_token`` (the paused plot's resume token) the command goes
+    through ``run_manual_paused`` and the token to resume with afterwards is
+    left in ``new_token``.
+    """
 
     finished = pyqtSignal()
     error = pyqtSignal(str)
 
-    def __init__(self, command: str, settings: dict, parent=None, transport=None):
+    def __init__(
+        self,
+        command: str,
+        settings: dict,
+        parent=None,
+        transport=None,
+        paused_token: str | None = None,
+    ):
         super().__init__(parent)
-        self._command = command
+        self.command = command
         self._settings = settings
+        self.paused_token = paused_token
+        self.new_token: str | None = None
         from plottter.export.transport import LocalUsbTransport
         self._transport = transport or LocalUsbTransport()
 
     def run(self) -> None:
         try:
-            self._transport.run_manual(self._command, self._settings)
+            if self.paused_token is not None:
+                self.new_token = self._transport.run_manual_paused(
+                    self.command, self._settings, self.paused_token
+                )
+            else:
+                self._transport.run_manual(self.command, self._settings)
             self.finished.emit()
         except Exception as exc:
             self.error.emit(str(exc))
@@ -324,6 +343,12 @@ class AxiDrawDialog(QDialog):
         # True between a Stop request and the plot actually halting, so the
         # paused-callback frees the device instead of offering Resume.
         self._stopping = False
+        # Lifecycle state last set by _set_plot_ui_state ('idle', 'plotting',
+        # 'paused', 'adopted').
+        self._plot_state = "idle"
+        # Motors were released during the current pause: the carriage's
+        # position is lost, so Resume first asks for it to be put back home.
+        self._motors_released_while_paused = False
         # The active plotter transport (USB today; network later). All plot /
         # manual / availability calls route through this.
         from plottter.export.transport import LocalUsbTransport
@@ -627,7 +652,9 @@ class AxiDrawDialog(QDialog):
         self._release_motors_btn = QPushButton("Release Motors")
         self._release_motors_btn.setToolTip(
             "Disengage the X/Y stepper motors so you can move the carriage "
-            "by hand. The motors re-engage automatically on the next plot."
+            "by hand. The motors re-engage automatically on the next plot.\n"
+            "On a paused plot, push the carriage back into the home corner "
+            "before resuming — the plotter can't know where it is otherwise."
         )
         self._release_motors_btn.clicked.connect(
             lambda: self._run_manual("disable_xy")
@@ -640,7 +667,9 @@ class AxiDrawDialog(QDialog):
             "stopping a plot with the plotter's pause button — it re-engages "
             "the motors and raises the pen for you. Only homes correctly if the "
             "carriage hasn't been pushed by hand since it stopped, and needs "
-            "plotter firmware 2.6.2 or newer."
+            "plotter firmware 2.6.2 or newer.\n"
+            "On a paused plot, Resume then travels from home back to where the "
+            "plot stopped."
         )
         self._return_home_btn.clicked.connect(
             lambda: self._run_manual("walk_home")
@@ -1084,6 +1113,9 @@ class AxiDrawDialog(QDialog):
         plot is running on a networked device that this dialog didn't start (we
         can Stop it but can't pause/resume without the live handle).
         """
+        self._plot_state = state
+        if state != "paused":
+            self._motors_released_while_paused = False
         plotting = state == "plotting"
         paused = state == "paused"
         idle = state == "idle"
@@ -1169,14 +1201,33 @@ class AxiDrawDialog(QDialog):
         QMessageBox.information(
             self,
             "Plot Paused",
-            "Plot paused. Click Resume to continue from where it stopped, "
-            "or Close to stop.",
+            "Plot paused. While it's paused you can use the manual controls — "
+            "raise or lower the pen, re-tune the pen heights, send the carriage "
+            "home or release the motors. Click Resume to continue from where it "
+            "stopped, or Stop to cancel it.",
         )
 
     def _on_resume(self) -> None:
         """Continue a paused plot from its saved resume SVG."""
         if not self._resume_svg or (self._worker and self._worker.isRunning()):
             return
+        if self._motors_released_while_paused:
+            box = QMessageBox(self)
+            box.setWindowTitle("Carriage at Home?")
+            box.setIcon(QMessageBox.Icon.Question)
+            box.setText("<b>Put the carriage back in the home corner first.</b>")
+            box.setInformativeText(
+                "The motors were released during this pause, so the plotter no "
+                "longer knows where the carriage is. Push it into the home corner "
+                "(where it was when the plot started); the plot then travels from "
+                "there back to where it stopped."
+            )
+            go = box.addButton("Resume", QMessageBox.ButtonRole.AcceptRole)
+            box.addButton(QMessageBox.StandardButton.Cancel)
+            box.setDefaultButton(go)
+            box.exec()
+            if box.clickedButton() is not go:
+                return
         settings = self._build_settings()
         self._progress_bar.setValue(0)
         worker = _PlotWorker(self._resume_svg, settings, resume=True, parent=None, transport=self._transport)
@@ -1230,13 +1281,33 @@ class AxiDrawDialog(QDialog):
         """Fire a one-off manual AxiDraw command in a background thread."""
         if self._worker and self._worker.isRunning():
             return
+        paused = self._plot_state == "paused" and bool(self._resume_svg)
+        if paused and command == "walk_home" and self._motors_released_while_paused:
+            QMessageBox.information(
+                self,
+                "Return Home",
+                "The motors were released during this pause, so the plotter no "
+                "longer knows where the carriage is and can't drive it home. Push "
+                "the carriage into the home corner by hand — Resume continues "
+                "from there.",
+            )
+            return
         # Disable all manual buttons during the command so the user can't
-        # queue up two commands while one is in flight.
+        # queue up two commands while one is in flight — and Resume / Stop on
+        # a paused plot, which must wait for the command to finish.
         self._set_manual_buttons_enabled(False)
         self._plot_btn.setEnabled(False)
+        self._resume_btn.setEnabled(False)
+        self._stop_btn.setEnabled(False)
 
         settings = self._build_settings()
-        self._manual_worker = _ManualCommandWorker(command, settings, parent=None, transport=self._transport)
+        self._manual_worker = _ManualCommandWorker(
+            command,
+            settings,
+            parent=None,
+            transport=self._transport,
+            paused_token=self._resume_svg if paused else None,
+        )
         self._manual_worker.finished.connect(self._on_manual_finished)
         self._manual_worker.error.connect(self._on_manual_error)
         self._manual_worker.start()
@@ -1259,13 +1330,24 @@ class AxiDrawDialog(QDialog):
         self._run_manual("lower_pen")
 
     def _on_manual_finished(self) -> None:
-        self._set_manual_buttons_enabled(True)
-        self._plot_btn.setEnabled(True)
+        worker = self._manual_worker
+        if worker.paused_token is not None and self._plot_state == "paused":
+            self._resume_svg = worker.new_token or self._resume_svg
+            if worker.command == "disable_xy":
+                self._motors_released_while_paused = True
+        self._restore_after_manual()
 
     def _on_manual_error(self, msg: str) -> None:
-        self._set_manual_buttons_enabled(True)
-        self._plot_btn.setEnabled(True)
+        self._restore_after_manual()
         QMessageBox.warning(self, "Manual Command Failed", msg)
+
+    def _restore_after_manual(self) -> None:
+        """Re-enable the controls a manual command disabled, per plot state."""
+        paused = self._plot_state == "paused"
+        self._set_manual_buttons_enabled(self._plot_state in ("idle", "paused"))
+        self._plot_btn.setEnabled(self._plot_state == "idle")
+        self._resume_btn.setEnabled(paused)
+        self._stop_btn.setEnabled(paused or self._plot_state == "adopted")
 
     def _on_plot_finished(self) -> None:
         self._progress_bar.setValue(100)

@@ -26,6 +26,7 @@ Endpoints (base path /api/v1):
     GET  /jobs/{id}              status/progress
     POST /jobs/{id}/control      {action: pause|resume|stop}
     POST /manual                 {command, settings}; 409 if a job is plotting
+                                 (paused: pen up/down, walk_home, disable_xy only)
 """
 
 from __future__ import annotations
@@ -54,6 +55,8 @@ class _State:
         self.job: dict | None = None          # the single active/last job
         self._worker: threading.Thread | None = None
         self._job_counter = 0
+        # (command, state of the job at the time or None, settings) — tests
+        self.manual_calls: list[tuple[str, str | None, dict]] = []
 
     # -- helpers (call with lock held unless noted) --
 
@@ -79,6 +82,7 @@ class _State:
             "_resume": False,
             "_stop": False,
             "_per_layer_pause": per_layer_pause,
+            "_settings": dict(settings),
             "_started": time.monotonic(),
         }
         self.job = job
@@ -276,7 +280,8 @@ class _Handler(BaseHTTPRequestHandler):
     def _control(self, job_id: str) -> None:
         if not self._authed():
             return self._send(401, {"error": "missing/invalid token"})
-        action = self._body().get("action")
+        body = self._body()
+        action = body.get("action")
         if action not in ("pause", "resume", "stop"):
             return self._send(400, {"error": "action must be pause|resume|stop"})
         with self.state.lock:
@@ -286,6 +291,10 @@ class _Handler(BaseHTTPRequestHandler):
             if action == "pause":
                 job["_pause"] = True
             elif action == "resume":
+                # Like the real daemon: settings sent with resume replace the
+                # job's (pen heights re-tuned during the pause).
+                if isinstance(body.get("settings"), dict):
+                    job["_settings"] = dict(body["settings"])
                 job["_resume"] = True
             elif action == "stop":
                 job["_stop"] = True
@@ -299,10 +308,20 @@ class _Handler(BaseHTTPRequestHandler):
         valid = {"raise_pen", "lower_pen", "disable_xy", "enable_xy", "walk_home"}
         if command not in valid:
             return self._send(400, {"error": f"command must be one of {sorted(valid)}"})
+        # Like the real daemon: refused while plotting; on a paused job only the
+        # pause-safe commands (which the real daemon also applies to the job's
+        # resume data — not modelled here).
         with self.state.lock:
-            if self.state.is_busy():
+            job = self.state.job
+            job_state = job["state"] if job is not None and self.state.is_busy() else None
+            if job_state == "plotting":
                 return self._send(409, {"error": "plotter busy"})
-        # A real daemon would call run_manual_command here; the fake just acks.
+            if job_state == "paused" and command not in (
+                "raise_pen", "lower_pen", "walk_home", "disable_xy"
+            ):
+                return self._send(409, {"error": f"'{command}' isn't available while a plot is paused."})
+            self.state.manual_calls.append((command, job_state, dict(body.get("settings") or {})))
+        # A real daemon would drive the plotter here; the fake just acks.
         self._send(200, {"ok": True, "command": command})
 
 
