@@ -278,11 +278,20 @@ Two things to know when a colour layer is not as clean as you expect:
   **Custom Palette** with the exact pen colours plus white.
 - **Clean up edge pixels** (on by default for K-Means and undithered Custom Palette)
   deals with the blended pixels along every edge. Anti-aliasing and JPEG compression turn
-  the border of a black line into grays and dark tints, and plain nearest-colour
-  assignment hands those to whichever pen is closest, which for a dark colour like teal
-  means a ghost of every black outline on the teal layer. With the option on, a blended
-  pixel is treated as a mix of two pens and goes to one of those two. Turn it off to get
-  the raw nearest-colour partition.
+  the border of a black line into grays and tints, and plain nearest-colour assignment
+  hands those to whichever pen is closest — a dark colour like teal, or a pale grey-green
+  that happens to match the gray, then carries a ghost of every black outline. With the
+  option on, Plottter finds the soft-edge pixels (a colour lying *between* the colours on
+  either side of it) and gives each one to a pen that is actually there around it, so the
+  gray fringe of a black line on white paper only ever becomes black or white. Pixels
+  inside a fill keep their colour, so a pale, nearly gray fill stays whole. K-Means also
+  learns its colours from the non-edge pixels only, so the fringe of the outlines can't
+  use up one of your clusters — with four clusters, a drawing in black and two colours on
+  white gets exactly those four, even when one of the colours is a pale gray-green close
+  to the paper. Turn it off to get the raw nearest-colour partition.
+- **Use dither None for flat artwork.** Dithering is for photos and gradients: it
+  scatters mixed colours on purpose, so on flat line art it sprinkles stray pixels along
+  every outline, and edge clean-up is skipped while a dither is on.
 
 For K-Means, Luminance and Custom Palette the layer also keeps the image's own tones
 inside its mask, so a dark region inside a colour hatches densely.

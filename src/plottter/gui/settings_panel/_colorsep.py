@@ -100,8 +100,9 @@ def _compute_separation(
     (see :meth:`_ColorSepMixin._on_separate`) and is directly unit-testable.
     All widget-derived values are passed in by the caller.  ``edge_aware``
     re-partitions K-Means and (undithered) Custom Palette output so blended
-    edge pixels go to one of the two colours they mix, not a third pen — see
-    :func:`plottter.color.edge_aware_reassign`.  Returns a dict with
+    edge pixels go to a colour present around them, not a third pen, and
+    makes K-Means learn its colours from non-edge pixels — see
+    :mod:`plottter.color.edge_aware`.  Returns a dict with
     ``results`` (list of (mask, hex)), ``layer_names``, ``preprocessed`` (the
     image cached as each layer's src_img), and ``cmyk_raw_rgb`` (the RGB input
     for CMYK so the panel can refresh K Amount later, else None).
@@ -125,10 +126,17 @@ def _compute_separation(
         raw_rgb = _ensure_rgb(
             downscale_to_max_pixels(preprocess(source, spatial_params), max_px)
         )
-        results = kmeans_separate(raw_rgb, num_colors=num)
         if edge_aware:
+            # Learn the colours from non-edge pixels only (the blended fringe
+            # of black lines would otherwise claim clusters), then clean up
+            # the edges with the same soft-edge map.
             from plottter.color import edge_aware_reassign
-            results = edge_aware_reassign(raw_rgb, results)
+            from plottter.color.edge_aware import soft_edge_mask
+            soft = soft_edge_mask(raw_rgb)
+            results = kmeans_separate(raw_rgb, num_colors=num, sample_mask=~soft)
+            results = edge_aware_reassign(raw_rgb, results, soft_edges=soft)
+        else:
+            results = kmeans_separate(raw_rgb, num_colors=num)
         layer_names = [f"Cluster {i + 1}" for i in range(len(results))]
     elif method == "Luminance":
         from plottter.color import luminance_separate

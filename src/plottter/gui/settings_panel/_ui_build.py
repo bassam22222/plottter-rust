@@ -619,16 +619,17 @@ class _UIBuildMixin:
         color_sep_layout.addWidget(self._skip_white_layer_check)
 
         # "Clean up edge pixels" — blended pixels along edges (anti-aliasing,
-        # JPEG ringing) are assigned to one of the two colours they mix
-        # instead of whichever third pen is nearest in Lab.  Without this a
-        # dark pen such as teal collects a ghost of every black line.  K-Means
-        # and undithered Custom Palette only.  On by default.
+        # JPEG ringing) go to a pen present around them instead of whichever
+        # third pen is nearest in Lab, and K-Means learns its colours from
+        # non-edge pixels.  See color/edge_aware.py.  K-Means and undithered
+        # Custom Palette only.  On by default.
         self._edge_aware_check = QCheckBox("Clean up edge pixels")
         self._edge_aware_check.setToolTip(
-            "Treat blended pixels along edges (anti-aliasing, JPEG halos) as "
-            "a mix of two pen colours and send them to one of those two.  "
-            "Stops a dark colour layer picking up a ghost of the black "
-            "outlines.  Applies to K-Means and undithered Custom Palette."
+            "Give blended pixels along edges (anti-aliasing, JPEG halos) to a "
+            "colour that is actually there around them, so colour layers don't "
+            "pick up a ghost of the black outlines; fills keep their colour.  "
+            "K-Means also ignores those pixels when choosing its colours.  "
+            "Applies to K-Means and undithered Custom Palette."
         )
         _saved_edge_aware = _QS("Plottter", "Plottter").value(
             "colorsep/edge_aware", "true"

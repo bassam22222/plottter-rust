@@ -2,11 +2,13 @@
 
 Blended edge pixels (anti-aliasing, JPEG ringing) are mixes of two
 neighbouring colours.  Nearest-colour assignment sends a mid-gray between
-black ink and white paper to a *dark teal* pen, so the teal layer ends up
-carrying a ghost of every black line.  ``edge_aware_reassign`` treats each
-pair of pens as a candidate segment in Lab and sends a pixel to the nearer
-endpoint of its nearest segment, so blends only ever land on one of the two
-colours they came from.
+black ink and white paper to a *dark teal* pen (or a pale grey-green one),
+so that layer ends up carrying a ghost of every black line.
+``edge_aware_reassign`` finds the soft-edge pixels and re-assigns them among
+the pens present around them, treating each pair as a possible mix, while
+pixels inside an area of their own pen stay put — so a pale, nearly neutral
+fill isn't mistaken for a black/white blend.  See
+specs/colorsep-local-edges.md.
 """
 
 from __future__ import annotations
@@ -171,6 +173,143 @@ def test_fewer_than_two_layers_is_a_no_op():
 def test_rejects_non_rgb():
     with pytest.raises(ValueError):
         edge_aware_reassign(np.zeros((4, 4), np.uint8), [(np.ones((4, 4), bool), BLACK), (np.zeros((4, 4), bool), WHITE)])
+
+
+# ----------------------------------------------------------------------
+# Neighbourhood awareness: soft edges, pale near-neutral fills, thin lines
+# ----------------------------------------------------------------------
+
+PALE = "#D7D5C9"   # nearly on the black–white line in Lab
+OLIVE = "#A39C69"
+
+
+def _jpeg(img, quality=80):
+    import cv2
+
+    ok, buf = cv2.imencode(".jpg", img[..., ::-1], [cv2.IMWRITE_JPEG_QUALITY, quality])
+    assert ok
+    return cv2.imdecode(buf, cv2.IMREAD_COLOR)[..., ::-1].copy()
+
+
+def _pale_fill_art(seed=0):
+    """White page, a pale grey-green block and an olive block, black lines
+    across everything; anti-aliased (4× box-downsample), then JPEG — the
+    shape of the user's oyster drawing."""
+    import cv2
+
+    s, h, w = 4, 200, 300
+    img = np.full((h * s, w * s, 3), 255, np.uint8)
+    cv2.rectangle(img, (20 * s, 30 * s), (130 * s, 170 * s), _hex(PALE), -1)
+    cv2.rectangle(img, (170 * s, 30 * s), (280 * s, 170 * s), _hex(OLIVE), -1)
+    rng = np.random.default_rng(seed)
+    for _ in range(30):
+        p1 = tuple(int(v) for v in rng.integers(0, (w * s, h * s)))
+        p2 = tuple(int(v) for v in rng.integers(0, (w * s, h * s)))
+        cv2.line(img, p1, p2, (0, 0, 0), 3 * s)
+    return _jpeg(cv2.resize(img, (w, h), interpolation=cv2.INTER_AREA))
+
+
+def _rect(shape, x0, y0, x1, y1, inset=6):
+    m = np.zeros(shape[:2], bool)
+    m[y0 + inset : y1 - inset, x0 + inset : x1 - inset] = True
+    return m
+
+
+def _not_black(img):
+    return img.astype(int).sum(axis=2) > 3 * 90
+
+
+def test_soft_edge_mask_marks_blends_not_cores_or_fills():
+    import cv2
+
+    from plottter.color.edge_aware import soft_edge_mask
+
+    s = 4
+    img = np.full((60 * s, 80 * s, 3), 255, np.uint8)
+    cv2.rectangle(img, (40 * s, 0), (80 * s, 60 * s), _hex(PALE), -1)
+    cv2.line(img, (20 * s, 0), (20 * s, 60 * s), (0, 0, 0), 4 * s)   # 4-px black line
+    img = cv2.resize(img, (80, 60), interpolation=cv2.INTER_AREA)
+    img = cv2.GaussianBlur(img, (3, 3), 0)  # soft edges, like a scan / JPEG
+    soft = soft_edge_mask(img)
+    row = soft[30]
+    assert not row[5] and not row[30] and not row[60]  # white, white, pale fill
+    assert not row[20]                                  # line core
+    assert row[17] or row[18]                           # left fringe of the line
+    assert row[22] or row[23]                           # right fringe
+    assert soft.mean() < 0.15
+
+
+def test_pale_near_neutral_fill_is_kept_whole():
+    """A pale grey-green fill sits on the black–white Lab line; the old
+    global two-pen rule sent much of it to white.  It must stay pale."""
+    img = _pale_fill_art()
+    pal = PenPalette(name="t", colors=[BLACK, OLIVE, PALE, WHITE])
+    out = edge_aware_reassign(img, palette_separate(img, pal))
+    pale = out[2][0] > 0
+    inside = _rect(img.shape, 20, 30, 130, 170) & _not_black(img)
+    assert pale[inside].mean() > 0.97
+
+
+def test_black_line_fringe_on_white_does_not_go_pale():
+    img = _pale_fill_art()
+    pal = PenPalette(name="t", colors=[BLACK, OLIVE, PALE, WHITE])
+    before = palette_separate(img, pal)
+    out = edge_aware_reassign(img, before)
+    # White page well away from both blocks: no pale pixels should be there.
+    page = np.ones(img.shape[:2], bool)
+    page[22:178, 12:138] = False
+    page[22:178, 162:288] = False
+    assert (before[2][0][page] > 0).sum() > 100     # nearest-colour leaves a fringe ghost …
+    assert (out[2][0][page] > 0).sum() < 10         # … the cleanup removes it
+
+
+def test_kmeans_sample_mask_finds_the_pale_colour():
+    """The fringe of black lines is a long grey ramp; sampling everything,
+    K-Means spends a cluster on it and merges pale into white.  Sampling
+    only non-edge pixels finds pale."""
+    from plottter.color.edge_aware import _hex_to_lab, soft_edge_mask
+
+    img = _pale_fill_art()
+    soft = soft_edge_mask(img)
+    found = [h for _, h in kmeans_separate(img, 4, sample_mask=~soft)]
+    pale = _hex_to_lab(PALE)
+    assert min(float(np.linalg.norm(_hex_to_lab(h) - pale)) for h in found) < 5.0
+
+
+def test_thin_coloured_stroke_keeps_its_colour():
+    """A 2-px teal stroke on white has no flat 'area' of teal around it, but
+    its colour is clearly teal — it must not be cleaned away."""
+    import cv2
+
+    s = 4
+    img = np.full((60 * s, 120 * s, 3), 255, np.uint8)
+    cv2.line(img, (10 * s, 30 * s), (110 * s, 30 * s), _hex(TEAL), 2 * s)
+    cv2.line(img, (10 * s, 10 * s), (110 * s, 10 * s), (0, 0, 0), 3 * s)
+    img = cv2.resize(img, (120, 60), interpolation=cv2.INTER_AREA)
+    pal = PenPalette(name="t", colors=[TEAL, BLACK, WHITE])
+    out = edge_aware_reassign(img, palette_separate(img, pal))
+    stroke = np.zeros(img.shape[:2], bool)
+    stroke[29:31, 15:105] = True
+    assert (out[0][0][stroke] > 0).mean() > 0.95
+
+
+def test_faint_grey_hairline_does_not_go_to_a_dark_pen():
+    """The grey core of a faint hairline (no black pixels of its own) is
+    nearest a dark low-chroma pen; it is not an area of that pen."""
+    import cv2
+
+    s = 4
+    img = np.full((60 * s, 160 * s, 3), 255, np.uint8)
+    cv2.rectangle(img, (110 * s, 0), (160 * s, 60 * s), _hex(TEAL), -1)
+    cv2.line(img, (5 * s, 30 * s), (95 * s, 30 * s), (0, 0, 0), s)   # ¼-px black → faint grey
+    img = cv2.resize(img, (160, 60), interpolation=cv2.INTER_AREA)
+    pal = PenPalette(name="t", colors=[TEAL, BLACK, WHITE])
+    before = palette_separate(img, pal)
+    out = edge_aware_reassign(img, before)
+    hair = np.zeros(img.shape[:2], bool)
+    hair[29:32, 10:90] = True
+    assert (before[0][0][hair] > 0).sum() > 20      # nearest-colour: teal ghost
+    assert (out[0][0][hair] > 0).sum() == 0
 
 
 # ----------------------------------------------------------------------

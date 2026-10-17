@@ -64,6 +64,7 @@ def kmeans_separate(
     num_colors: int,
     sample_size: int = 10000,
     iterations: int = 20,
+    sample_mask: np.ndarray | None = None,
 ) -> list[tuple[np.ndarray, str]]:
     """Cluster an RGB image into *num_colors* groups by LAB-space color similarity.
 
@@ -77,6 +78,12 @@ def kmeans_separate(
         Maximum number of pixels to use for clustering (subsampling large images).
     iterations:
         K-means iterations.
+    sample_mask:
+        Optional (H, W) bool: only pixels where True are sampled to *find*
+        the colours (every pixel is still assigned).  The colour separation
+        panel passes the non-edge pixels (``~soft_edge_mask``) so the blended
+        fringe of black lines can't claim a cluster of its own.  Ignored if
+        it selects fewer pixels than *num_colors*.
 
     Returns
     -------
@@ -94,13 +101,16 @@ def kmeans_separate(
     pixels = lab.reshape(-1, 3)  # (N, 3)
 
     # Subsample for clustering
-    n_pixels = pixels.shape[0]
+    candidates = pixels
+    if sample_mask is not None and int(np.count_nonzero(sample_mask)) >= num_colors:
+        candidates = pixels[np.asarray(sample_mask, dtype=bool).reshape(-1)]
+    n_pixels = candidates.shape[0]
     if n_pixels > sample_size:
         rng = np.random.default_rng(42)
         indices = rng.choice(n_pixels, size=sample_size, replace=False)
-        sample = pixels[indices]
+        sample = candidates[indices]
     else:
-        sample = pixels
+        sample = candidates
 
     # K-means initialisation: spread initial centres with k-means++ heuristic
     rng = np.random.default_rng(42)
