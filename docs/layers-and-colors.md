@@ -284,7 +284,11 @@ Two things to know when a colour layer is not as clean as you expect:
   option on, Plottter finds the soft-edge pixels (a colour lying *between* the colours on
   either side of it) and gives each one to a pen that is actually there around it, so the
   gray fringe of a black line on white paper only ever becomes black or white. Pixels
-  inside a fill keep their colour, so a pale, nearly gray fill stays whole. K-Means also
+  inside a fill keep their colour, so a pale, nearly gray fill stays whole. Last, small
+  islands are tidied: a speck whose colour the surrounding colour explains about as well
+  (noise in a faint smudge on the paper), or a small piece of a colour with none of that
+  colour nearby (a gray gap squeezed between two black lines), joins the colour that fits.
+  A real small detail such as a black pupil on white only fits black, so it stays. K-Means also
   learns its colours from the non-edge pixels only, so the fringe of the outlines can't
   use up one of your clusters — with four clusters, a drawing in black and two colours on
   white gets exactly those four, even when one of the colours is a pale gray-green close

@@ -628,6 +628,7 @@ class _UIBuildMixin:
             "Give blended pixels along edges (anti-aliasing, JPEG halos) to a "
             "colour that is actually there around them, so colour layers don't "
             "pick up a ghost of the black outlines; fills keep their colour.  "
+            "Also tidies small specks that fit the colour around them.  "
             "K-Means also ignores those pixels when choosing its colours.  "
             "Applies to K-Means and undithered Custom Palette."
         )

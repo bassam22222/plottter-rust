@@ -29,6 +29,13 @@ fringe of a black line does.  Position can.  So:
    flat pixels of its own), the mix rule runs over all pens instead, which
    leaves pure colours on their own pen.
 
+4. Finally, small islands are cleaned up (:func:`_remove_specks`): an
+   island whose colour the surrounding pen explains about as well as its
+   own (noise in a smudge halfway between two colours), or a small piece of
+   a pen with no area of that pen nearby (a grey gap squeezed between black
+   lines) goes to the pen that fits.  A black pupil on white fits only
+   black, so it stays.
+
 K-Means also learns its colours from non-edge pixels only (see
 :func:`plottter.color.kmeans_separate`'s ``sample_mask``), so the fringe
 can't claim a cluster of its own.  See specs/colorsep-local-edges.md.
@@ -57,6 +64,18 @@ _PRESENT_MIN_COUNT = 4
 #: Keep a pixel on its own pen if the local explanation is more than this
 #: many ΔE worse than its own nearest pen.
 _KEEP_MARGIN = 12.0
+
+#: Speck cleanup: islands of one pen up to this many pixels are examined …
+_SPECK_MAX_AREA = 64
+#: … and handed to the pen around them when it fits their colour within
+#: this many ΔE of their own pen (noise in a smudge between two colours) …
+_SPECK_MARGIN = 10.0
+#: … or, when no area of their own pen lies within this many pixels, to the
+#: best-fitting pen that has one, if within this margin (a grey gap squeezed
+#: between black lines inside a figure of another colour).
+_ISOLATION_RADIUS = 6
+_ISOLATION_MARGIN = 25.0
+_SPECK_PASSES = 2
 
 
 def lab_image(image_rgb: np.ndarray) -> np.ndarray:
@@ -240,6 +259,8 @@ def edge_aware_reassign(
         new[fits] = local[fits]
         labels[y, x] = new
 
+    _remove_specks(lab, centres, labels)
+
     out: list[tuple[np.ndarray, str]] = []
     for i, (mask, hex_color) in enumerate(results):
         new_mask = labels == i
@@ -247,3 +268,88 @@ def edge_aware_reassign(
             new_mask = np.where(new_mask, np.uint8(255), np.uint8(0))
         out.append((new_mask, hex_color))
     return out
+
+
+def _remove_specks(lab: np.ndarray, centres: np.ndarray, labels: np.ndarray) -> None:
+    """Hand small ambiguous or isolated islands to the pen that fits (in place).
+
+    For every 8-connected island of one pen up to :data:`_SPECK_MAX_AREA`
+    pixels, with ``d(pen)`` the island's mean ΔE to a pen colour:
+
+    - the pen most common in the 1-px ring around it takes it if
+      ``d(around) ≤ d(own) + _SPECK_MARGIN``;
+    - otherwise, if no *area* of its own pen (pixels surviving a 1-px
+      erosion) lies within :data:`_ISOLATION_RADIUS`, the best-fitting pen
+      that has an area there takes it if within :data:`_ISOLATION_MARGIN`.
+
+    Vectorised per pen: a noisy photo has thousands of islands.
+    """
+    import cv2
+
+    k = len(centres)
+    ker = np.ones((3, 3), np.uint8)
+    reach = np.ones((2 * _ISOLATION_RADIUS + 1,) * 2, np.uint8)
+    for _ in range(_SPECK_PASSES):
+        areas = np.stack(
+            [cv2.dilate(cv2.erode((labels == i).astype(np.uint8), ker), reach) for i in range(k)],
+            axis=2,
+        ).astype(bool)
+        changed = 0
+        for i in range(k):
+            n, cc, stats, _c = cv2.connectedComponentsWithStats(
+                (labels == i).astype(np.uint8), connectivity=8, ltype=cv2.CV_32S
+            )
+            small = np.zeros(n, dtype=bool)
+            small[1:] = stats[1:, cv2.CC_STAT_AREA] <= _SPECK_MAX_AREA
+            if not small.any():
+                continue
+            ids = np.where(small[cc], cc, 0)          # small islands only, 0 elsewhere
+            ys, xs = np.nonzero(ids)
+            comp = ids[ys, xs]
+            area = np.bincount(comp, minlength=n).astype(np.float64)
+            # Mean ΔE of each island to every pen, (n, k).
+            px = lab[ys, xs]
+            d = np.stack(
+                [np.bincount(comp, np.sqrt(((px - c) ** 2).sum(axis=1)), minlength=n) for c in centres],
+                axis=1,
+            ) / np.maximum(area, 1.0)[:, None]
+            # Pen counts in the 1-px ring: spread island ids by one pixel (ids
+            # < 2**24 are exact in float32) onto neighbouring other-pen pixels.
+            ring_id = cv2.dilate(ids.astype(np.float32), ker).astype(np.int64)
+            ring = (ring_id > 0) & (labels != i)
+            ry, rx = np.nonzero(ring)
+            counts = np.bincount(
+                ring_id[ry, rx] * k + labels[ry, rx], minlength=n * k
+            ).reshape(n, k)
+            # Which pens have an area within reach of each island, (n, k).
+            near = np.stack(
+                [np.bincount(comp, areas[ys, xs, q].astype(np.float64), minlength=n) > 0 for q in range(k)],
+                axis=1,
+            )
+
+            cand = np.nonzero(small & (counts.sum(axis=1) > 0))[0]
+            if len(cand) == 0:
+                continue
+            d_own = d[cand, i]
+            around = counts[cand].argmax(axis=1)
+            target = np.full(len(cand), -1)
+            take = d[cand, around] <= d_own + _SPECK_MARGIN
+            target[take] = around[take]
+            iso = ~take & ~near[cand, i]
+            if iso.any():
+                d_near = np.where(near[cand], d[cand], np.inf)
+                d_near[:, i] = np.inf
+                best = d_near.argmin(axis=1)
+                ok = iso & (d_near[np.arange(len(cand)), best] <= d_own + _ISOLATION_MARGIN)
+                target[ok] = best[ok]
+            moved = target >= 0
+            if not moved.any():
+                continue
+            new_label = np.full(n, -1)
+            new_label[cand[moved]] = target[moved]
+            move_px = new_label[comp]
+            sel = move_px >= 0
+            labels[ys[sel], xs[sel]] = move_px[sel]
+            changed += int(moved.sum())
+        if not changed:
+            break

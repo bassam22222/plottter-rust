@@ -312,6 +312,59 @@ def test_faint_grey_hairline_does_not_go_to_a_dark_pen():
     assert (out[0][0][hair] > 0).sum() == 0
 
 
+def _islands(mask, max_area=64):
+    import cv2
+
+    n, _, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
+    return int((stats[1:, cv2.CC_STAT_AREA] <= max_area).sum())
+
+
+def test_noisy_smudge_between_two_colours_leaves_no_specks():
+    """Paper with a faint smudge halfway between white and the pale pen:
+    pixel by pixel it flips between the two, leaving a cloud of specks."""
+    rng = np.random.default_rng(3)
+    img = np.full((120, 160, 3), 255, np.uint8)
+    pale = np.array(_hex(PALE), float)
+    mid = (pale + 255) / 2
+    img[30:90, 40:120] = np.clip(mid + rng.normal(0, 4, (60, 80, 3)), 0, 255).astype(np.uint8)
+    img[30:90, 10:30] = _hex(PALE)  # a real pale area nearby
+    pal = PenPalette(name="t", colors=[BLACK, PALE, WHITE])
+    before = palette_separate(img, pal)
+    after = edge_aware_reassign(img, before)
+    smudge = np.zeros(img.shape[:2], bool)
+    smudge[30:90, 40:120] = True
+    assert _islands((before[1][0] > 0) & smudge) > 8
+    assert _islands((after[1][0] > 0) & smudge) <= 2
+
+
+def test_black_pupil_on_white_is_kept():
+    import cv2
+
+    img = np.full((80, 80, 3), 255, np.uint8)
+    cv2.circle(img, (40, 40), 2, (0, 0, 0), -1)     # 13-px dot
+    pal = PenPalette(name="t", colors=[BLACK, PALE, WHITE])
+    after = edge_aware_reassign(img, palette_separate(img, pal))
+    assert (after[0][0][38:43, 38:43] > 0).sum() >= 9
+
+
+def test_grey_gap_between_lines_in_another_colour_is_not_pale():
+    """Two black lines 2 px apart inside an olive block: the blurred gap is
+    grey and nearest the pale pen, but pale has no area anywhere near."""
+    import cv2
+
+    s = 4
+    img = np.full((80 * s, 120 * s, 3), 255, np.uint8)
+    cv2.rectangle(img, (10 * s, 10 * s), (110 * s, 70 * s), _hex(OLIVE), -1)
+    for yy in (36, 41):
+        cv2.line(img, (20 * s, yy * s), (100 * s, yy * s), (0, 0, 0), 3 * s)
+    img = _jpeg(cv2.resize(img, (120, 80), interpolation=cv2.INTER_AREA))
+    pal = PenPalette(name="t", colors=[BLACK, OLIVE, PALE, WHITE])
+    after = edge_aware_reassign(img, palette_separate(img, pal))
+    block = np.zeros(img.shape[:2], bool)
+    block[14:66, 14:106] = True
+    assert (after[2][0][block] > 0).sum() <= 3
+
+
 # ----------------------------------------------------------------------
 # Panel wiring
 # ----------------------------------------------------------------------
