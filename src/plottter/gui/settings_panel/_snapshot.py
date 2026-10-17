@@ -410,7 +410,19 @@ class _SnapshotMixin:
         run's layers — so they can tweak settings and re-generate in place,
         instead of seeing the panel stuck on whatever single-layer generator
         was active when they clicked the map layer.
+
+        In the generator modes (Pixel Art, Pointillist, CRT TV …) this is the
+        full :meth:`_get_settings_snapshot` — image fit / size / offsets,
+        transforms, image source and post-processing included.  Regenerating
+        removes the old run's layers, and the layer panel's interim re-select
+        can apply some other layer's older snapshot; restoring only the
+        generator params afterwards left that stale image layout in the panel
+        (the fit mode "reset" after every Generate).
         """
+        snapshot = self._get_settings_snapshot()
+        if snapshot is not None:
+            return snapshot
+
         try:
             from plottter.gui.widgets.font_picker import FontPicker as _FP
         except ImportError:
@@ -459,6 +471,13 @@ class _SnapshotMixin:
         """
         settings = info.get("_generator_settings")
         if not isinstance(settings, dict):
+            return
+
+        # Generator-mode runs store a full settings snapshot (see
+        # _capture_multilayer_run_settings): restore all of it — image layout
+        # included — the same way a single-layer snapshot is restored.
+        if settings.get("mode") in ("Math Art", "Image to Lines", "3D Scene"):
+            self._apply_settings_snapshot(settings)
             return
 
         mode = settings.get("mode", "")
