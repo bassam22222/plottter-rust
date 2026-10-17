@@ -306,6 +306,17 @@ The carriage can move during the pause too:
 
 This works the same over USB and with a [remote plotter](remote-plotting.md).
 
+### Swapping pens between layers
+
+With **Pause for pen swap between layers** ticked, each layer is plotted on its own and the
+carriage returns home in between. A panel then appears above the progress bar showing the
+next layer's colour and name, and the Pen section scrolls into view. The manual controls stay
+usable while it waits, so you can drop the new pen in, **Lower Pen**, adjust the pen-down
+position or the pressure, and **Raise Pen** again. Click **Continue** to plot the next layer —
+it uses the pen settings as they are at that moment, so each pen can have its own height. If
+you **Release Motors** during the swap, push the carriage back into the home corner before
+continuing (Continue reminds you). **Cancel Plot** stops before the next layer.
+
 ### Estimated plot time
 
 Above the **Plot Now** button the dialog shows an estimate of how long the selected

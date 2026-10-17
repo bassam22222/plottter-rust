@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import (
     QComboBox,
     QDialog,
     QFormLayout,
+    QFrame,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -118,9 +119,15 @@ class _MultiLayerPlotWorker(QThread):
         from plottter.export.transport import LocalUsbTransport
         self._transport = transport or LocalUsbTransport()
 
-    def continue_plot(self) -> None:
-        """Wake the worker after a pen swap."""
+    def continue_plot(self, settings: dict | None = None) -> None:
+        """Wake the worker after a pen swap.
+
+        *settings* (if given) replace the plot settings for the remaining
+        layers — the new pen's heights may have been tuned during the swap.
+        """
         self._mutex.lock()
+        if settings is not None:
+            self._settings = dict(settings)
         self._continue = True
         self._cond.wakeAll()
         self._mutex.unlock()
@@ -344,11 +351,12 @@ class AxiDrawDialog(QDialog):
         # paused-callback frees the device instead of offering Resume.
         self._stopping = False
         # Lifecycle state last set by _set_plot_ui_state ('idle', 'plotting',
-        # 'paused', 'adopted').
+        # 'paused', 'swap', 'adopted').
         self._plot_state = "idle"
-        # Motors were released during the current pause: the carriage's
-        # position is lost, so Resume first asks for it to be put back home.
-        self._motors_released_while_paused = False
+        # Motors were released during the current pause or pen swap: the
+        # carriage's position is lost, so Resume / Continue first ask for it
+        # to be put back in the home corner.
+        self._motors_released = False
         # The active plotter transport (USB today; network later). All plot /
         # manual / availability calls route through this.
         from plottter.export.transport import LocalUsbTransport
@@ -427,6 +435,7 @@ class AxiDrawDialog(QDialog):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         inner = QWidget()
         scroll.setWidget(inner)
+        self._scroll = scroll
         self._scroll_inner = inner
         form_root = QVBoxLayout(inner)
         root.addWidget(scroll)
@@ -735,6 +744,33 @@ class AxiDrawDialog(QDialog):
             "preview-mode simulation."
         )
         root.addWidget(self._estimate_label)
+
+        # --- Pen swap between layers (non-modal so the manual controls stay usable) ---
+        self._swap_panel = QFrame()
+        self._swap_panel.setFrameShape(QFrame.Shape.StyledPanel)
+        swap_layout = QHBoxLayout(self._swap_panel)
+        self._swap_swatch = QLabel()
+        swap_layout.addWidget(self._swap_swatch, 0, Qt.AlignmentFlag.AlignTop)
+        swap_text_col = QVBoxLayout()
+        self._swap_label = QLabel()
+        self._swap_label.setWordWrap(True)
+        self._swap_label.setTextFormat(Qt.TextFormat.RichText)
+        swap_text_col.addWidget(self._swap_label)
+        swap_btn_row = QHBoxLayout()
+        swap_btn_row.addStretch()
+        self._swap_continue_btn = QPushButton("Continue")
+        self._swap_continue_btn.setToolTip(
+            "Plot the next layer, using the pen settings as they are now."
+        )
+        self._swap_continue_btn.clicked.connect(self._on_swap_continue)
+        swap_btn_row.addWidget(self._swap_continue_btn)
+        self._swap_cancel_btn = QPushButton("Cancel Plot")
+        self._swap_cancel_btn.clicked.connect(self._on_swap_cancel)
+        swap_btn_row.addWidget(self._swap_cancel_btn)
+        swap_text_col.addLayout(swap_btn_row)
+        swap_layout.addLayout(swap_text_col, 1)
+        self._swap_panel.setVisible(False)
+        root.addWidget(self._swap_panel)
 
         # --- Progress ---
         self._progress_bar = QProgressBar()
@@ -1109,22 +1145,28 @@ class AxiDrawDialog(QDialog):
     ) -> None:
         """Toggle button visibility/enabled for the plot lifecycle states.
 
-        States: 'idle', 'plotting', 'paused', and 'adopted' — the last meaning a
-        plot is running on a networked device that this dialog didn't start (we
-        can Stop it but can't pause/resume without the live handle).
+        States: 'idle', 'plotting', 'paused', 'swap' (a multi-layer plot
+        waiting between layers for the next pen) and 'adopted' — the last
+        meaning a plot is running on a networked device that this dialog didn't
+        start (we can Stop it but can't pause/resume without the live handle).
         """
         self._plot_state = state
-        if state != "paused":
-            self._motors_released_while_paused = False
+        swap = state == "swap"
+        if state not in ("paused", "swap"):
+            self._motors_released = False
         plotting = state == "plotting"
         paused = state == "paused"
         idle = state == "idle"
         adopted = state == "adopted"
         self._plot_btn.setEnabled(idle)
-        # Manual controls are usable while idle or paused; not while a plot is
-        # running (ours or the device's — it would be rejected as busy).
-        self._set_manual_buttons_enabled(idle or paused)
-        self._progress_bar.setVisible(plotting or paused)
+        # Manual controls are usable while idle, paused or swapping pens; not
+        # while a plot is running (ours or the device's — it would be rejected
+        # as busy).
+        self._set_manual_buttons_enabled(idle or paused or swap)
+        self._swap_panel.setVisible(swap)
+        self._swap_continue_btn.setEnabled(swap)
+        self._swap_cancel_btn.setEnabled(swap)
+        self._progress_bar.setVisible(plotting or paused or swap)
         self._pause_btn.setVisible(plotting and allow_pause)
         self._pause_btn.setEnabled(plotting and allow_pause)
         self._pause_btn.setText("Pause")
@@ -1211,23 +1253,14 @@ class AxiDrawDialog(QDialog):
         """Continue a paused plot from its saved resume SVG."""
         if not self._resume_svg or (self._worker and self._worker.isRunning()):
             return
-        if self._motors_released_while_paused:
-            box = QMessageBox(self)
-            box.setWindowTitle("Carriage at Home?")
-            box.setIcon(QMessageBox.Icon.Question)
-            box.setText("<b>Put the carriage back in the home corner first.</b>")
-            box.setInformativeText(
-                "The motors were released during this pause, so the plotter no "
-                "longer knows where the carriage is. Push it into the home corner "
-                "(where it was when the plot started); the plot then travels from "
-                "there back to where it stopped."
-            )
-            go = box.addButton("Resume", QMessageBox.ButtonRole.AcceptRole)
-            box.addButton(QMessageBox.StandardButton.Cancel)
-            box.setDefaultButton(go)
-            box.exec()
-            if box.clickedButton() is not go:
-                return
+        if self._motors_released and not self._confirm_carriage_home(
+            "Resume",
+            "The motors were released during this pause, so the plotter no "
+            "longer knows where the carriage is. Push it into the home corner "
+            "(where it was when the plot started); the plot then travels from "
+            "there back to where it stopped.",
+        ):
+            return
         settings = self._build_settings()
         self._progress_bar.setValue(0)
         worker = _PlotWorker(self._resume_svg, settings, resume=True, parent=None, transport=self._transport)
@@ -1245,29 +1278,66 @@ class AxiDrawDialog(QDialog):
     # ------------------------------------------------------------------
 
     def _on_pen_swap_requested(self, next_idx: int, name: str, color: str) -> None:
-        """Show modal prompting the user to swap pens before the next layer."""
-        worker = self._worker
-        if not isinstance(worker, _MultiLayerPlotWorker):
+        """Between layers: show the swap panel and wait for Continue.
+
+        Not a modal box, so the manual controls (pen up/down, pressure, pen
+        heights) stay usable to set up the new pen; Continue then plots the
+        next layer with the settings as they are at that moment.
+        """
+        import html
+
+        if not isinstance(self._worker, _MultiLayerPlotWorker):
             return
-
-        box = QMessageBox(self)
-        box.setWindowTitle("Swap Pen")
-        box.setIconPixmap(_make_color_swatch(color, size=56))
-        box.setText(f"<b>Insert the pen for layer “{name}”</b>")
-        box.setInformativeText(
-            f"Colour: <span style='font-family: monospace;'>{color}</span><br><br>"
-            "The pen carriage has returned home. Swap the pen, then click "
-            "<b>Continue</b> to plot the next layer."
+        self._swap_swatch.setPixmap(_make_color_swatch(color, size=40))
+        self._swap_label.setText(
+            f"<b>Insert the pen for layer “{html.escape(name)}”</b> "
+            f"<span style='font-family: monospace;'>{html.escape(color)}</span><br>"
+            "The carriage is home. Swap the pen — the manual controls work, so "
+            "you can lower it and tune its height — then click <b>Continue</b>."
         )
-        cont_btn = box.addButton("Continue", QMessageBox.ButtonRole.AcceptRole)
-        cancel_btn = box.addButton("Cancel Plot", QMessageBox.ButtonRole.RejectRole)
-        box.setDefaultButton(cont_btn)
-        box.exec()
+        self._set_plot_ui_state("swap")
+        # Bring the pen controls into view: the pressure row (bottom of the
+        # Pen section), then the pen-height fields above it.
+        self._scroll.ensureWidgetVisible(self._more_pressure_btn)
+        self._scroll.ensureWidgetVisible(self._pen_pos_down)
+        self.raise_()
+        self.activateWindow()
 
-        if box.clickedButton() is cancel_btn:
+    def _on_swap_continue(self) -> None:
+        worker = self._worker
+        if not isinstance(worker, _MultiLayerPlotWorker) or self._plot_state != "swap":
+            return
+        if self._motors_released and not self._confirm_carriage_home(
+            "Continue",
+            "The motors were released during the pen swap, so the plotter no "
+            "longer knows where the carriage is. Push it into the home corner "
+            "(where it was when the plot started) — the next layer is drawn "
+            "from there.",
+        ):
+            return
+        settings = self._build_settings()
+        self._set_plot_ui_state("plotting", allow_pause=False, allow_stop=False)
+        worker.continue_plot(settings)
+
+    def _on_swap_cancel(self) -> None:
+        worker = self._worker
+        if isinstance(worker, _MultiLayerPlotWorker) and self._plot_state == "swap":
+            self._swap_continue_btn.setEnabled(False)
+            self._swap_cancel_btn.setEnabled(False)
             worker.cancel()
-        else:
-            worker.continue_plot()
+
+    def _confirm_carriage_home(self, go_label: str, explanation: str) -> bool:
+        """Ask the user to put the carriage in the home corner; True to go on."""
+        box = QMessageBox(self)
+        box.setWindowTitle("Carriage at Home?")
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setText("<b>Put the carriage back in the home corner first.</b>")
+        box.setInformativeText(explanation)
+        go = box.addButton(go_label, QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(go)
+        box.exec()
+        return box.clickedButton() is go
 
     # ------------------------------------------------------------------
     # Manual pen / motor controls
@@ -1279,17 +1349,16 @@ class AxiDrawDialog(QDialog):
 
     def _run_manual(self, command: str) -> None:
         """Fire a one-off manual AxiDraw command in a background thread."""
-        if self._worker and self._worker.isRunning():
+        if self._worker and self._worker.isRunning() and self._plot_state != "swap":
             return
         paused = self._plot_state == "paused" and bool(self._resume_svg)
-        if paused and command == "walk_home" and self._motors_released_while_paused:
+        if command == "walk_home" and self._motors_released:
             QMessageBox.information(
                 self,
                 "Return Home",
-                "The motors were released during this pause, so the plotter no "
-                "longer knows where the carriage is and can't drive it home. Push "
-                "the carriage into the home corner by hand — Resume continues "
-                "from there.",
+                "The motors were released, so the plotter no longer knows where "
+                "the carriage is and can't drive it home. Push the carriage into "
+                "the home corner by hand before continuing the plot.",
             )
             return
         # Disable all manual buttons during the command so the user can't
@@ -1299,6 +1368,8 @@ class AxiDrawDialog(QDialog):
         self._plot_btn.setEnabled(False)
         self._resume_btn.setEnabled(False)
         self._stop_btn.setEnabled(False)
+        self._swap_continue_btn.setEnabled(False)
+        self._swap_cancel_btn.setEnabled(False)
 
         settings = self._build_settings()
         self._manual_worker = _ManualCommandWorker(
@@ -1320,7 +1391,7 @@ class AxiDrawDialog(QDialog):
         the new contact force while tuning. No-ops at the 0–100 % limits and
         while another command/plot is in flight.
         """
-        if self._worker and self._worker.isRunning():
+        if self._worker and self._worker.isRunning() and self._plot_state != "swap":
             return
         current = self._pen_pos_down.value()
         new_val = max(0, min(100, current + delta))
@@ -1333,8 +1404,8 @@ class AxiDrawDialog(QDialog):
         worker = self._manual_worker
         if worker.paused_token is not None and self._plot_state == "paused":
             self._resume_svg = worker.new_token or self._resume_svg
-            if worker.command == "disable_xy":
-                self._motors_released_while_paused = True
+        if worker.command == "disable_xy" and self._plot_state in ("paused", "swap"):
+            self._motors_released = True
         self._restore_after_manual()
 
     def _on_manual_error(self, msg: str) -> None:
@@ -1344,10 +1415,13 @@ class AxiDrawDialog(QDialog):
     def _restore_after_manual(self) -> None:
         """Re-enable the controls a manual command disabled, per plot state."""
         paused = self._plot_state == "paused"
-        self._set_manual_buttons_enabled(self._plot_state in ("idle", "paused"))
+        swap = self._plot_state == "swap"
+        self._set_manual_buttons_enabled(self._plot_state in ("idle", "paused", "swap"))
         self._plot_btn.setEnabled(self._plot_state == "idle")
         self._resume_btn.setEnabled(paused)
         self._stop_btn.setEnabled(paused or self._plot_state == "adopted")
+        self._swap_continue_btn.setEnabled(swap)
+        self._swap_cancel_btn.setEnabled(swap)
 
     def _on_plot_finished(self) -> None:
         self._progress_bar.setValue(100)

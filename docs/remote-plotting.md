@@ -106,7 +106,8 @@ Everything in the dialog now talks to the remote plotter:
   older one refuses the commands and the dialog tells you to update it.
 - **Multi-color (pen swap):** with "Pause between layers" enabled, each layer is sent as its
   own job and you're prompted to swap the pen between them — you'll need to be present for the
-  swaps, as with USB.
+  swaps, as with USB. The manual controls work during a swap, so you can tune each pen's
+  height before continuing (see [Swapping pens between layers](export-and-plotting.md#swapping-pens-between-layers)).
 
 ### Reconnecting after a dropped connection
 

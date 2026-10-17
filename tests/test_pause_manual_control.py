@@ -220,7 +220,7 @@ class TestDialogWhilePaused:
     def test_release_motors_then_return_home_explains_instead(self, paused_dialog, qtbot):
         dlg = paused_dialog
         _manual(dlg, qtbot, "disable_xy")
-        assert dlg._motors_released_while_paused
+        assert dlg._motors_released
         dlg._run_manual("walk_home")
         assert [c[1] for c in dlg._transport.calls] == ["disable_xy"]
 
@@ -242,7 +242,7 @@ class TestDialogWhilePaused:
         dlg._on_resume()
         _wait(qtbot, lambda: dlg._plot_state == "idle")
         assert ("plot", "TOKEN+disable_xy", True) in dlg._transport.calls
-        assert not dlg._motors_released_while_paused
+        assert not dlg._motors_released
 
     def test_resume_without_release_does_not_ask(self, paused_dialog, qtbot, monkeypatch):
         from PyQt6.QtWidgets import QMessageBox
@@ -261,4 +261,99 @@ class TestDialogWhilePaused:
         dlg = paused_dialog
         _manual(dlg, qtbot, "disable_xy")
         dlg._on_stop()
-        assert dlg._plot_state == "idle" and not dlg._motors_released_while_paused
+        assert dlg._plot_state == "idle" and not dlg._motors_released
+
+
+# ---------------------------------------------------------------------------
+# Pen swap between layers: non-modal, manual controls usable
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def swap_dialog(qtbot, monkeypatch):
+    """A two-layer pen-swap plot on a stub transport, stopped at the swap."""
+    from PyQt6.QtWidgets import QMessageBox
+
+    from plottter.gui.dialogs.axidraw_dialog import AxiDrawDialog
+    from plottter.models import Canvas, Layer, Project
+
+    for name in ("information", "warning", "critical"):
+        monkeypatch.setattr(QMessageBox, name, lambda *a, **k: None)
+    proj = Project(name="P", canvas=Canvas.from_preset("A4"))
+    proj.add_layer(Layer(name="Teal", color="#1F515B", paths=[[(0.0, 0.0), (10.0, 10.0)]]))
+    proj.add_layer(Layer(name="<Black>", color="#000000", paths=[[(5.0, 0.0), (5.0, 10.0)]]))
+    dlg = AxiDrawDialog(proj)
+    qtbot.addWidget(dlg)
+    dlg._transport = _StubTransport()
+    dlg._pause_check.setChecked(True)
+    dlg._scope_all_radio.setChecked(True)
+    dlg._pen_pos_down.setValue(40)
+    dlg._on_plot()
+    _wait(qtbot, lambda: dlg._plot_state == "swap")
+    yield dlg
+    if dlg._worker is not None and dlg._worker.isRunning():
+        dlg._worker.cancel()
+        dlg._worker.wait(3000)
+
+
+def _plots(dlg):
+    return [c for c in dlg._transport.calls if c[0] == "plot"]
+
+
+class TestPenSwap:
+    def test_swap_panel_shown_not_a_modal_box(self, swap_dialog):
+        dlg = swap_dialog
+        assert dlg._swap_panel.isVisibleTo(dlg)
+        assert "&lt;Black&gt;" in dlg._swap_label.text()  # layer name escaped
+        assert dlg._swap_continue_btn.isEnabled()
+        assert all(b.isEnabled() for b in dlg._manual_buttons)
+        assert not dlg._plot_btn.isEnabled()
+        assert len(_plots(dlg)) == 1
+
+    def test_manual_controls_work_during_swap(self, swap_dialog, qtbot):
+        dlg = swap_dialog
+        _manual(dlg, qtbot, "lower_pen")
+        assert ("manual", "lower_pen") in dlg._transport.calls
+        assert dlg._plot_state == "swap" and dlg._swap_continue_btn.isEnabled()
+
+    def test_continue_uses_settings_tuned_during_swap(self, swap_dialog, qtbot, monkeypatch):
+        dlg = swap_dialog
+        seen = []
+        orig = dlg._transport.plot_svg
+        monkeypatch.setattr(
+            dlg._transport, "plot_svg",
+            lambda svg, settings, *a, **k: (seen.append(settings["pen_pos_down"]), orig(svg, settings, *a, **k))[1],
+        )
+        dlg._pen_pos_down.setValue(31)
+        dlg._on_swap_continue()
+        _wait(qtbot, lambda: dlg._plot_state == "idle")
+        assert seen == [31] and len(_plots(dlg)) == 2
+        assert not dlg._swap_panel.isVisibleTo(dlg)
+
+    def test_cancel_plot_stops_before_next_layer(self, swap_dialog, qtbot):
+        dlg = swap_dialog
+        dlg._on_swap_cancel()
+        _wait(qtbot, lambda: dlg._plot_state == "idle")
+        assert len(_plots(dlg)) == 1
+
+    def test_release_motors_during_swap_asks_before_continue(self, swap_dialog, qtbot, monkeypatch):
+        from PyQt6.QtWidgets import QMessageBox
+
+        dlg = swap_dialog
+        _manual(dlg, qtbot, "disable_xy")
+        assert dlg._motors_released
+        dlg._run_manual("walk_home")  # explains instead of moving
+        assert ("manual", "walk_home") not in dlg._transport.calls
+
+        monkeypatch.setattr(QMessageBox, "exec", lambda self: 0)
+        monkeypatch.setattr(QMessageBox, "clickedButton", lambda self: None)  # Cancel
+        dlg._on_swap_continue()
+        assert dlg._plot_state == "swap" and len(_plots(dlg)) == 1
+
+        monkeypatch.setattr(
+            QMessageBox, "clickedButton",
+            lambda self: next(b for b in self.buttons() if b.text() == "Continue"),
+        )
+        dlg._on_swap_continue()
+        _wait(qtbot, lambda: dlg._plot_state == "idle")
+        assert len(_plots(dlg)) == 2 and not dlg._motors_released
