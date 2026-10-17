@@ -8,24 +8,28 @@ A free, open-source desktop application for generating pen-plotter-ready vector 
 
 ### Generators
 
-**45 generators** across math art, image-to-lines, 3D, audio, maps, and code-driven art:
+**46 generators** (three of them bundled plugins) across math art, image-to-lines, 3D, audio, maps, and code-driven art:
 
 - **Math Art** — Parametric curves, polar curves, modular multiplication, Perlin noise flow fields (quantized and rectilinear modes), superformula fields, L-system fractals, grid patterns, concentric rings, dot grids, geometric grids, Voronoi/Delaunay tessellation, Penrose aperiodic tiling, differential growth (coral / brain-fold forms, optionally image-guided), reaction-diffusion (Gray-Scott spots, stripes, worms, coral — contoured or hatch-filled, optionally image-styled), noise ridgelines (Joy-Division terrain from Perlin noise or an image height map), space-colonization trees (trees, roots, veins, lightning grown toward attractors or into an image), and text rendering.
-- **Image to Lines** — Edge detection (Canny), hatching (with oscillation mode), flow field/squiggle, Voronoi stippling (with TSP single-line mode), contour lines, XDoG, FDoG (coherent lines), hedcut portraits, scanline halftone, circular scribble, LIC, TAM, dot grid halftone, spiral portraits, space-filling curve (one continuous Hilbert curve whose detail or wobble follows tone), circle packing (tone by circle size or density, plus abstract Apollonian packings), sketch (iterative darkest-trace-erase), mosaic hatching (triangles/Voronoi/rectangles/hexagons/quadtree/superpixels), and ASCII art — plus four multi-layer colour generators:
+- **Image to Lines** — Edge detection (Canny), hatching (with oscillation mode), flow field/squiggle, Voronoi stippling (with TSP single-line mode), contour lines (including solid block fills for colour separations), XDoG, FDoG (coherent lines), hedcut portraits, scanline halftone, circular scribble, LIC, TAM, dot grid halftone, spiral portraits, space-filling curve (one continuous Hilbert curve whose detail or wobble follows tone), circle packing (tone by circle size or density, plus abstract Apollonian packings), sketch (iterative darkest-trace-erase), mosaic hatching (triangles/Voronoi/rectangles/hexagons/quadtree/superpixels), and ASCII art — plus four multi-layer colour generators:
   - **Paired Wave Shading** — split-line two-pen colour shading.
-  - **Pixel Art** — pixel-as-shape rendering with 15+ retro palettes (NES, Game Boy, SNES, PICO-8, C64, EGA/CGA, Endesga32, grayscale), square / diamond / circle / hex cells, and dithering.
+  - **Pixel Art** — pixel-as-shape rendering with 15+ retro palettes (NES, Game Boy, SNES, PICO-8, C64, EGA/CGA, Endesga32, grayscale) or any pen palette, square / diamond / circle / hex cells, and dithering.
   - **Pointillist** — optical-mixing dot art, palette-driven with Mitchell best-candidate sampling; gives each dot its own paper to escape ink-on-ink interaction.
   - **CRT TV** — retro-CRT effect with shadow-mask / aperture-grille / slot-mask subpixel layouts, scanlines, vignette, and barrel distortion (Trinitron-style bars or NES-style triad dots).
 - **3D Scene** — Wireframe, hatched/shaded, and perspective-hatched rendering with hidden line removal, 10+ primitive shapes, OBJ/STL mesh import and slicing, camera controls, and shadow effects.
 - **Audio** — Import WAV, MP3, FLAC, or OGG and generate plotter-ready visualizations: Joy Division-style ridgeline spectrograms with hidden line removal, circular and spiral waveforms, spectrogram contour maps, frequency band separation, and stereo Lissajous figures.
 - **Map** — Turn any real-world location's OpenStreetMap data into multi-layer art — roads (major/minor with stroke emphasis), water bodies (multipolygon-aware, hatch/cross-hatch fill), waterways, rail/transit, parks, buildings, and coastline, each its own pen layer — plus optional **elevation contours** from Mapzen/AWS Terrain Tiles (no key, cached), with heavier index contours. Interactive pan/zoom positioning frames the exact crop before generating, and selecting a map layer later restores the full settings to tweak and regenerate in place. Disk-cached fetches, no API key required, ODbL attribution baked in, CLI batch mode supported.
-- **Code-driven (plugin)** — The **TurtleToy** plugin runs JavaScript pasted from [turtletoy.net](https://turtletoy.net) 1:1, including adjustable-variable comment syntax (`const x = 5; // min=0, max=10`) that surfaces as live sliders/dropdowns. Requires the optional `quickjs` package.
+- **Bundled plugins** (in `plugins/`):
+  - **TurtleToy** — runs JavaScript pasted from [turtletoy.net](https://turtletoy.net) 1:1, including adjustable-variable comment syntax (`const x = 5; // min=0, max=10`) that surfaces as live sliders/dropdowns. Requires the optional `quickjs` package.
+  - **Vectorize / Trace Bitmap** — potrace-style tracing of an image into smooth outlines, one layer per threshold level. Requires the optional `potracer` package (GPLv2, so it is opt-in).
+  - **Calligraphy** — broad-nib strokes whose width follows the direction of travel relative to the nib angle.
 
 ### Layers & color separation
 
-- Per-layer pen colors and opacity, drag reorder, and visibility/lock controls.
-- Color separation: K-Means, Luminance, RGB, CMYK, AI Layer Separation, and **Custom Palette** (perceptually-correct Lab-space matching with Floyd-Steinberg / ordered / Atkinson dithering).
-- Built-in pen palettes — Basic 6, Copic 12, Sakura Metallic 5, Grayscale 5, RYBK 4 (traditional painter primaries), CMYKOG 6 (Hexachrome-style extended gamut), Risograph 6, Stabilo Point 88 (20), Sakura Micron 8, Earth Tones 6, Pastel 6, Neon 5, Skin Tones 6 — plus a palette editor for saving your own.
+- Per-layer pen colors, opacity, and **pen widths**, drag reorder, and visibility/lock controls. **Set Pen…** picks a pen from a palette; the canvas draws and SVG export strokes each layer at its pen's width.
+- Color separation: K-Means, Luminance, RGB, CMYK, AI Layer Separation, and **Custom Palette** (perceptually-correct Lab-space matching with Floyd-Steinberg / ordered / Atkinson dithering). **Edge cleanup** (K-Means and Custom Palette) keeps the soft edges between colours from leaving outline slivers and specks on other layers; each separated layer's mask can be previewed on the canvas.
+- Built-in pen palettes — Basic 6, Copic 12, Sakura Metallic 5, Grayscale 5, RYBK 4 (traditional painter primaries), CMYKOG 6 (Hexachrome-style extended gamut), Risograph 6, Stabilo Point 88 (20), Sakura Micron 8, Earth Tones 6, Pastel 6, Neon 5, Skin Tones 6, PaperMate InkJoy 30, BETEM 22 Acrylic — plus a palette editor for saving your own (with an optional pen width). Saved palettes work in Custom Palette separation and in the Pixel Art, Pointillist, and CRT TV generators.
+- **Fill Closed Paths…** fills any layer's closed shapes (solid, hatching, cross-hatch, or concentric); **Trim Under Layers…** removes the parts of a layer that other layers draw over, keeping a gap sized to both pens so inks don't overlap.
 - "Skip near-white layer" drops the background after AI background removal so K-Means / Luminance / Custom Palette don't leave a stray white-pen layer.
 
 ### Mask painting
@@ -41,7 +45,7 @@ A free, open-source desktop application for generating pen-plotter-ready vector 
 - **HPGL** — vintage plotters.
 - **G-code** — CNC/servo.
 - **Mural** — wall-mounted plotters.
-- **AxiDraw** — direct USB control.
+- **AxiDraw** — direct USB control, with a live plot-time estimate. While a plot is paused, or stopped for a pen swap between layers, you can raise/lower the pen, release the motors, and return home; Resume (or Continue, at a pen swap) picks up where it stopped.
 - **Wireless plotting** — offload jobs over the network to a Raspberry Pi running the companion `plottter-daemon`. The device owns the plot, so your computer is free during long runs and the plotter can live in another room.
 
 ### Post-processing
@@ -62,7 +66,7 @@ A free, open-source desktop application for generating pen-plotter-ready vector 
 - Stroke-order animation, pen-up travel visualization, and pen jitter simulation.
 - **Ink Preview** canvas mode — subtractive colour mixing where layers overlap, previewing how the actual plot will look.
 - Configurable preview pen width with a "Marker" preset.
-- Auto contrast and unsharp mask preprocessing.
+- Auto contrast and unsharp mask preprocessing. Phone photos import the right way up (EXIF orientation).
 - AI result caching, plus AI-powered depth maps and background removal via Replicate.
 - CLI batch mode.
 - Extensible plugin system — generator, processing, and export-format plugins.
@@ -93,6 +97,8 @@ pip install -e .
 ```bash
 pip install -e ".[fmm]"    # Fast Marching Method — topographic & "Edge Hug" contours
 pip install -e ".[audio]"  # MP3/FLAC/OGG audio import (requires ffmpeg)
+pip install -e ".[image]"  # scikit-image — Map elevation contours, Mosaic Hatching superpixels, smoother contours
+pip install potracer       # Enables the Vectorize / Trace Bitmap plugin (GPLv2)
 pip install quickjs        # Enables the TurtleToy plugin (run JavaScript sketches)
 pip install https://cdn.evilmadscientist.com/dl/ad/public/AxiDraw_API.zip  # Direct AxiDraw USB control
 ```
@@ -115,8 +121,10 @@ plottter --list-generators  # Show all available generators
 | Guide | Description |
 |-------|-------------|
 | [Getting Started](docs/getting-started.md) | Installation, first project, basic workflow |
+| [Interface Overview](docs/interface-overview.md) | Every part of the main window and how the panels work together |
 | [Math Art Guide](docs/math-art-guide.md) | All math generators with parameters and presets |
-| [Image-to-Lines Guide](docs/image-to-lines-guide.md) | 13 image conversion algorithms |
+| [Image-to-Lines Guide](docs/image-to-lines-guide.md) | All image-to-lines generators, preprocessing, and the multi-layer colour generators |
+| [Vectorize / Trace Guide](docs/vectorize-trace-guide.md) | The potrace-based Vectorize / Trace Bitmap plugin |
 | [Map Guide](docs/map-guide.md) | OpenStreetMap-based map art: fetch, interactive pan/zoom positioning, edit-in-place, categories, fills, labels (water/park/place/road), attribution, CLI |
 | [Layers & Colors](docs/layers-and-colors.md) | Multi-layer workflows and color separation |
 | [Export & Plotting](docs/export-and-plotting.md) | SVG, HPGL, G-code, Mural export and AxiDraw control |
