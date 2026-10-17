@@ -21,6 +21,7 @@ except ImportError:  # pragma: no cover
     _NOISE_AVAILABLE = False
 
 from plottter.generators import register_generator
+from plottter.generators._helpers import compute_image_rect
 from plottter.generators.audio_utils import (
     fit_ridgeline_to_canvas,
     ridgeline_hlr,
@@ -173,7 +174,10 @@ class NoiseRidgelineGenerator(Generator):
                        visible_when={"envelope": ["Hann", "Centre Peak", "Radial"]}),
             FloatParam(name="amplitude", label="Amplitude", min=0.2, max=30.0, step=0.1, default=8.0,
                        description="Peak height in units of row spacing. Higher = more occlusion between rows."),
-            FloatParam(name="row_spacing_mm", label="Row Spacing (mm)", min=0.5, max=10.0, step=0.1, default=1.5),
+            FloatParam(name="row_spacing_mm", label="Row Spacing (mm)", min=0.5, max=10.0, step=0.1, default=1.5,
+                       description="Distance between rows; sets how deep the terrain is relative to its width.",
+                       # In Image mode the image's shape sets the depth instead.
+                       visible_when={"terrain": ["Perlin", "Ridged"]}),
             FloatParam(name="smoothing", label="Smoothing", min=0.0, max=10.0, step=0.5, default=1.0,
                        description="Gaussian smoothing of each row (samples)."),
             BoolParam(name="hlr", label="Hidden Line Removal", default=True,
@@ -220,6 +224,10 @@ class NoiseRidgelineGenerator(Generator):
         image = params.get("_source_image")
         if terrain == "Image" and image is None:
             terrain = "Perlin"  # no image loaded: fall back rather than return nothing
+        left, top, right, bottom = canvas.drawing_area()
+        row_spacing = float(params.get("row_spacing_mm", 1.5))
+        if terrain == "Image":
+            row_spacing = self._image_row_spacing(np.asarray(image), params, canvas, rows)
         h = height_field(
             rows, cols,
             mode=terrain,
@@ -230,7 +238,7 @@ class NoiseRidgelineGenerator(Generator):
             seed=int(params.get("seed", 3)),
             power=float(params.get("terrain_power", 1.5)),
             sea_level=float(params.get("sea_level", 0.45)),
-            aspect=(rows * float(params.get("row_spacing_mm", 1.5))) / max(canvas.drawing_area()[2] - canvas.drawing_area()[0], 1e-6),
+            aspect=(rows * row_spacing) / max(right - left, 1e-6),
             envelope=str(params.get("envelope", "Hann")),
             envelope_strength=float(params.get("envelope_strength", 1.0)),
             image=np.asarray(image) if image is not None else None,
@@ -241,13 +249,12 @@ class NoiseRidgelineGenerator(Generator):
         if cancelled_callback and cancelled_callback():
             return []
 
-        left, top, right, bottom = canvas.drawing_area()
         render = ridgeline_hlr if bool(params.get("hlr", True)) else ridgeline_no_hlr
         polylines = render(
             h,
             width=right - left,
-            amplitude_scale=float(params.get("amplitude", 8.0)) * float(params.get("row_spacing_mm", 1.5)),
-            row_spacing=float(params.get("row_spacing_mm", 1.5)),
+            amplitude_scale=float(params.get("amplitude", 8.0)) * row_spacing,
+            row_spacing=row_spacing,
             smoothing_sigma=float(params.get("smoothing", 1.0)),
             mirror=bool(params.get("mirror", False)),
         )
@@ -257,3 +264,26 @@ class NoiseRidgelineGenerator(Generator):
         if progress_callback:
             progress_callback(100)
         return result
+
+    @staticmethod
+    def _image_row_spacing(image: np.ndarray, params: dict[str, Any], canvas: Canvas, rows: int) -> float:
+        """Row spacing that keeps the image's proportions in Image mode.
+
+        The rows run across the drawing width and are stacked ``rows ×
+        spacing`` deep, and the height map is resampled to rows × samples.
+        For the picture not to be squashed, that depth must be the drawing
+        width × the image's height / width, taken from compute_image_rect so
+        Fit keeps the image's own shape, Fill Canvas the canvas's and Custom
+        Size the custom one.  The whole ridgeline is then scaled to the page
+        as in the other terrain modes, so the image's size and offset don't
+        move it.
+        """
+        img_h, img_w = image.shape[:2]
+        left, top, right, bottom = canvas.drawing_area()
+        x1, y1, x2, y2 = compute_image_rect(
+            str(params.get("image_fit_mode", "fit")), img_w, img_h, left, top, right, bottom,
+            custom_w_mm=params.get("image_width_mm"),
+            custom_h_mm=params.get("image_height_mm"),
+        )
+        aspect = (y2 - y1) / max(x2 - x1, 1e-6)
+        return (right - left) * aspect / max(rows, 1)

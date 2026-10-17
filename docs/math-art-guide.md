@@ -579,7 +579,7 @@ renderer as the Audio Waveform generator. Optionally the loaded image is the hei
 | `terrain_power` | Peakiness — above 1 flattens valleys and sharpens peaks |
 | `envelope`, `envelope_strength` | Taper toward the edges: **Hann** (sides), **Centre Peak** (a guaranteed central mountain), **Radial** |
 | `amplitude` | Peak height in units of row spacing — higher means more occlusion |
-| `row_spacing_mm`, `smoothing` | Row baseline spacing and per-row Gaussian smoothing |
+| `row_spacing_mm`, `smoothing` | Row baseline spacing (sets the terrain's depth relative to its width; hidden in Image mode, where the image's shape sets it) and per-row Gaussian smoothing |
 | `hlr` | Hidden line removal (front rows hide those behind) |
 | `mirror` | Also draw each ridge downward |
 | `seed` | Random seed |
@@ -595,6 +595,10 @@ Image Heightmap
   both for dramatic peaks over flat ground.
 - Rows with hidden-line removal are split where they go behind a peak, so run Optimize
   before plotting a dense weave.
+- In **Image** mode the picture keeps its proportions: the rows span the image's height
+  at the drawn width, with **Image Fit** (set in Image to Lines) choosing the shape —
+  the image's own (Fit), the canvas's (Fill Canvas) or the Custom Size. The ridgeline
+  is then scaled to the page like the other modes, so the image offset doesn't move it.
 
 ---
 

@@ -100,6 +100,9 @@ class _GenerateMixin:
             params["_source_image"] = (
                 self._preprocessed_color if wants_color else self._preprocessed_image
             )
+            # Place it as Image to Lines does (Image Fit, size, offset), so
+            # it keeps its shape instead of being stretched over the page.
+            params.update(self._image_placement_params())
 
             # When clip-to-canvas is on, crop the source image to the visible
             # canvas region before generation so density-based generators

@@ -18,6 +18,7 @@ except ImportError:
     _NUMPY_AVAILABLE = False
 
 from plottter.generators import register_generator
+from plottter.generators._helpers import compute_image_rect
 from plottter.generators.base import (
     BoolParam,
     ChoiceParam,
@@ -423,6 +424,17 @@ class DotGridGenerator(Generator):
                     gray = gray.mean(axis=2).astype(_np.uint8)
             _gray_img = gray.astype(_np.float32)
             _conv_img_h, _conv_img_w = _gray_img.shape
+            # Where the image sits on the page (Image Fit / size / offset).
+            _img_x1, _img_y1, _img_x2, _img_y2 = compute_image_rect(
+                str(params.get("image_fit_mode", "fill")), _conv_img_w, _conv_img_h,
+                draw_x1, draw_y1, draw_x2, draw_y2,
+                custom_w_mm=params.get("image_width_mm"),
+                custom_h_mm=params.get("image_height_mm"),
+                offset_x_mm=float(params.get("image_offset_x_mm", 0.0)),
+                offset_y_mm=float(params.get("image_offset_y_mm", 0.0)),
+            )
+            _img_rw = max(_img_x2 - _img_x1, 1e-9)
+            _img_rh = max(_img_y2 - _img_y1, 1e-9)
             try:
                 import cv2 as _cv2
                 _sobel_x = _cv2.Sobel(_gray_img, _cv2.CV_32F, 1, 0, ksize=3)
@@ -497,10 +509,13 @@ class DotGridGenerator(Generator):
                     cy_final += dy_noise * jitter_mm
 
                 # ---- convergence: attract toward darker image areas ----
-                if _gray_img is not None and _sobel_x is not None and _sobel_y is not None:
+                if (
+                    _gray_img is not None and _sobel_x is not None and _sobel_y is not None
+                    and _img_x1 <= cx_final < _img_x2 and _img_y1 <= cy_final < _img_y2
+                ):
                     # Map mm position to image pixel coordinates
-                    px = (cx_final - draw_x1) / draw_w * _conv_img_w
-                    py = (cy_final - draw_y1) / draw_h * _conv_img_h
+                    px = (cx_final - _img_x1) / _img_rw * _conv_img_w
+                    py = (cy_final - _img_y1) / _img_rh * _conv_img_h
                     px_i = int(max(0, min(_conv_img_w - 1, round(px))))
                     py_i = int(max(0, min(_conv_img_h - 1, round(py))))
 

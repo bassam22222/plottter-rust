@@ -728,8 +728,13 @@ class _ImageMixin:
             params["crop_width"] = canvas.width_mm * 5
             params["crop_height"] = canvas.height_mm * 5
 
-        # Image size & position params (used by generators via compute_image_rect)
-        params["image_fit_mode"] = fit_mode
+        params.update(self._image_placement_params())
+        return params
+
+    def _image_placement_params(self) -> dict:
+        """Image size & position params (used by generators via compute_image_rect)."""
+        fit_mode = self._image_fit_mode()
+        params: dict[str, Any] = {"image_fit_mode": fit_mode}
         if fit_mode != "fill":
             params["image_offset_x_mm"] = self._image_offset_x_spin.value()
             params["image_offset_y_mm"] = self._image_offset_y_spin.value()

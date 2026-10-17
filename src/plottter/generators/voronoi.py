@@ -13,6 +13,7 @@ import numpy as np
 from shapely.geometry import LineString, box as shapely_box
 
 from plottter.generators import register_generator
+from plottter.generators._helpers import compute_image_rect
 from plottter.generators.base import (
     BoolParam,
     ChoiceParam,
@@ -181,6 +182,8 @@ def _prepare_density_image(
     point coordinates in mm can be mapped to pixel lookups cheaply.
 
     Returns a 2D uint8 array (H × W) sized to the drawing area aspect ratio.
+    The image is placed in it where compute_image_rect puts it (Image Fit,
+    size, offset), so it keeps its shape; the rest of the area is white.
     """
     from plottter.io.image_import import (
         adjust_brightness,
@@ -214,9 +217,26 @@ def _prepare_density_image(
         out_h = resolution
         out_w = max(1, int(resolution * aspect))
 
-    pil_gray = _PILImage.fromarray(gray)
-    pil_gray = pil_gray.resize((out_w, out_h), _PILImage.LANCZOS)
-    return np.array(pil_gray, dtype=np.uint8)
+    ih, iw = gray.shape[:2]
+    x1, y1, x2, y2 = compute_image_rect(
+        str(params.get("image_fit_mode", "fill")), iw, ih, 0.0, 0.0, draw_w, draw_h,
+        custom_w_mm=params.get("image_width_mm"),
+        custom_h_mm=params.get("image_height_mm"),
+        offset_x_mm=float(params.get("image_offset_x_mm", 0.0)),
+        offset_y_mm=float(params.get("image_offset_y_mm", 0.0)),
+    )
+    # The image rect in output pixels.
+    sx, sy = out_w / max(draw_w, 1e-6), out_h / max(draw_h, 1e-6)
+    px1, py1 = int(round(x1 * sx)), int(round(y1 * sy))
+    pw, ph = max(1, int(round((x2 - x1) * sx))), max(1, int(round((y2 - y1) * sy)))
+    placed = np.array(_PILImage.fromarray(gray).resize((pw, ph), _PILImage.LANCZOS), dtype=np.uint8)
+
+    out = np.full((out_h, out_w), 255, dtype=np.uint8)
+    dx1, dy1 = max(px1, 0), max(py1, 0)
+    dx2, dy2 = min(px1 + pw, out_w), min(py1 + ph, out_h)
+    if dx2 > dx1 and dy2 > dy1:
+        out[dy1:dy2, dx1:dx2] = placed[dy1 - py1:dy2 - py1, dx1 - px1:dx2 - px1]
+    return out
 
 
 def _sample_brightness(
