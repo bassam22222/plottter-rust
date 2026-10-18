@@ -410,7 +410,7 @@ class _Scene3dMixin:
         layer = Layer(name=name or "Mesh", color="#3264C8")
         layer.generator_info = {
             "mode": "3D Scene",
-            "generator": "3D Scene",
+            "generator_name": "3D Scene",
             "params": {
                 "shape_type": "Mesh Import",
                 "mesh_file": file_path,
