@@ -94,11 +94,18 @@ class _PlotWorker(QThread):
 
 
 class _MultiLayerPlotWorker(QThread):
-    """Plot a list of layer SVG jobs sequentially, pausing for pen swap."""
+    """Plot a list of layer SVG jobs sequentially, pausing for pen swap.
+
+    A layer that stops part-way (the plotter's pause button, or a network
+    link that dropped) emits ``layer_paused`` with its resume token and waits:
+    ``resume_layer()`` finishes that layer before moving on, ``cancel()``
+    ends the plot.
+    """
 
     progress = pyqtSignal(float)                    # 0–100 overall
     layer_started = pyqtSignal(int, str, str)       # idx, name, color
     pen_swap_requested = pyqtSignal(int, str, str)  # next_idx, name, color
+    layer_paused = pyqtSignal(str)                  # resume token
     finished = pyqtSignal()
     error = pyqtSignal(str)
 
@@ -116,8 +123,23 @@ class _MultiLayerPlotWorker(QThread):
         self._cond = QWaitCondition()
         self._continue = False
         self._cancelled = False
+        self._resume_token: str | None = None
         from plottter.export.transport import LocalUsbTransport
         self._transport = transport or LocalUsbTransport()
+
+    def resume_layer(self, token: str, settings: dict | None = None) -> None:
+        """Continue the paused layer from *token*.
+
+        The dialog passes the token back because manual commands run during
+        the pause (Return Home, Release Motors) replace it.
+        """
+        self._mutex.lock()
+        self._resume_token = token
+        if settings is not None:
+            self._settings = dict(settings)
+        self._continue = True
+        self._cond.wakeAll()
+        self._mutex.unlock()
 
     def continue_plot(self, settings: dict | None = None) -> None:
         """Wake the worker after a pen swap.
@@ -154,17 +176,29 @@ class _MultiLayerPlotWorker(QThread):
                 def cb(p: float, base=base, span=span) -> None:
                     self.progress.emit(base + p * span / 100.0)
 
-                self._transport.plot_svg(svg, self._settings, cb)
+                outcome = self._transport.plot_svg(svg, self._settings, cb)
+                while outcome.paused and not self._cancelled:
+                    if not outcome.resume_svg:
+                        raise RuntimeError(
+                            f"Layer “{name}” stopped part-way and no resume data "
+                            "was returned, so the plot can't continue."
+                        )
+                    token = outcome.resume_svg
+                    self._wait_for_gui(lambda: self.layer_paused.emit(token))
+                    if self._cancelled:
+                        break
+                    outcome = self._transport.plot_svg(
+                        self._resume_token, self._settings, cb, resume=True
+                    )
+                if self._cancelled:
+                    break
 
                 # Pause before next layer for pen swap.
                 if idx < len(self._jobs) - 1:
                     next_name, next_color, _ = self._jobs[idx + 1]
-                    self.pen_swap_requested.emit(idx + 1, next_name, next_color)
-                    self._mutex.lock()
-                    self._continue = False
-                    while not self._continue:
-                        self._cond.wait(self._mutex)
-                    self._mutex.unlock()
+                    self._wait_for_gui(
+                        lambda: self.pen_swap_requested.emit(idx + 1, next_name, next_color)
+                    )
 
             if self._cancelled:
                 self.error.emit("Plot cancelled.")
@@ -173,6 +207,21 @@ class _MultiLayerPlotWorker(QThread):
                 self.finished.emit()
         except Exception as exc:
             self.error.emit(str(exc))
+
+    def _wait_for_gui(self, ask) -> None:
+        """Run *ask* (a signal emit) and block until the GUI says go on.
+
+        The flag is cleared before asking, so an answer that arrives before
+        we start waiting isn't lost.
+        """
+        self._mutex.lock()
+        self._continue = False
+        self._mutex.unlock()
+        ask()
+        self._mutex.lock()
+        while not (self._continue or self._cancelled):
+            self._cond.wait(self._mutex)
+        self._mutex.unlock()
 
 
 class _ManualCommandWorker(QThread):
@@ -1115,6 +1164,7 @@ class AxiDrawDialog(QDialog):
             worker = _MultiLayerPlotWorker(jobs, settings, parent=None, transport=self._transport)
             worker.progress.connect(lambda p: self._progress_bar.setValue(int(p)))
             worker.pen_swap_requested.connect(self._on_pen_swap_requested)
+            worker.layer_paused.connect(self._on_plot_paused)
             worker.finished.connect(self._on_plot_finished)
             worker.error.connect(self._on_plot_error)
             self._worker = worker
@@ -1201,6 +1251,20 @@ class AxiDrawDialog(QDialog):
             self._stop_btn.setEnabled(False)
             self._stop_btn.setText("Stopping…")
             return
+        if isinstance(worker, _MultiLayerPlotWorker) and worker.isRunning():
+            # A pen-swap plot paused mid-layer: free the device job, then let
+            # the worker end the plot through its cancel path.
+            token = self._resume_svg
+            self._resume_svg = None
+            if token:
+                try:
+                    self._transport.cancel_job(token)
+                except Exception:
+                    pass
+            self._resume_btn.setEnabled(False)
+            self._stop_btn.setEnabled(False)
+            worker.cancel()
+            return
         self._finish_stop()
 
     def _finish_stop(self) -> None:
@@ -1251,7 +1315,9 @@ class AxiDrawDialog(QDialog):
 
     def _on_resume(self) -> None:
         """Continue a paused plot from its saved resume SVG."""
-        if not self._resume_svg or (self._worker and self._worker.isRunning()):
+        worker = self._worker
+        layer_paused = isinstance(worker, _MultiLayerPlotWorker) and worker.isRunning()
+        if not self._resume_svg or (worker and worker.isRunning() and not layer_paused):
             return
         if self._motors_released and not self._confirm_carriage_home(
             "Resume",
@@ -1262,6 +1328,14 @@ class AxiDrawDialog(QDialog):
         ):
             return
         settings = self._build_settings()
+        if layer_paused:
+            # Pen-swap plot: its worker finishes this layer, then carries on
+            # with the remaining ones.
+            token = self._resume_svg
+            self._resume_svg = None
+            self._set_plot_ui_state("plotting", allow_pause=False, allow_stop=False)
+            worker.resume_layer(token, settings)
+            return
         self._progress_bar.setValue(0)
         worker = _PlotWorker(self._resume_svg, settings, resume=True, parent=None, transport=self._transport)
         worker.progress.connect(lambda p: self._progress_bar.setValue(int(p)))
@@ -1349,7 +1423,7 @@ class AxiDrawDialog(QDialog):
 
     def _run_manual(self, command: str) -> None:
         """Fire a one-off manual AxiDraw command in a background thread."""
-        if self._worker and self._worker.isRunning() and self._plot_state != "swap":
+        if self._worker and self._worker.isRunning() and self._plot_state not in ("swap", "paused"):
             return
         paused = self._plot_state == "paused" and bool(self._resume_svg)
         if command == "walk_home" and self._motors_released:
@@ -1391,7 +1465,7 @@ class AxiDrawDialog(QDialog):
         the new contact force while tuning. No-ops at the 0–100 % limits and
         while another command/plot is in flight.
         """
-        if self._worker and self._worker.isRunning() and self._plot_state != "swap":
+        if self._worker and self._worker.isRunning() and self._plot_state not in ("swap", "paused"):
             return
         current = self._pen_pos_down.value()
         new_val = max(0, min(100, current + delta))

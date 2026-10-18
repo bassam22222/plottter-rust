@@ -357,3 +357,121 @@ class TestPenSwap:
         dlg._on_swap_continue()
         _wait(qtbot, lambda: dlg._plot_state == "idle")
         assert len(_plots(dlg)) == 2 and not dlg._motors_released
+
+
+# ---------------------------------------------------------------------------
+# Pen-swap plot paused mid-layer (plotter's button, or a dropped network link)
+# ---------------------------------------------------------------------------
+
+
+class _PausingTransport(_StubTransport):
+    """The first plot of the first layer stops part-way with resume data."""
+
+    def __init__(self, token="RESUME-0"):
+        super().__init__()
+        self._token = token
+
+    def plot_svg(self, svg, settings, progress_callback=None, on_ready=None, resume=False):
+        self.calls.append(("plot", svg, resume))
+        if len(_plots_of(self)) == 1:
+            return PlotOutcome(paused=True, resume_svg=self._token)
+        return PlotOutcome(paused=False, resume_svg=None)
+
+
+def _plots_of(transport):
+    return [c for c in transport.calls if c[0] == "plot"]
+
+
+@pytest.fixture
+def layer_paused_dialog(qtbot, monkeypatch):
+    """A two-layer pen-swap plot whose first layer was paused part-way."""
+    from PyQt6.QtWidgets import QMessageBox
+
+    from plottter.gui.dialogs.axidraw_dialog import AxiDrawDialog
+    from plottter.models import Canvas, Layer, Project
+
+    for name in ("information", "warning", "critical"):
+        monkeypatch.setattr(QMessageBox, name, lambda *a, **k: None)
+    proj = Project(name="P", canvas=Canvas.from_preset("A4"))
+    proj.add_layer(Layer(name="Teal", color="#1F515B", paths=[[(0.0, 0.0), (10.0, 10.0)]]))
+    proj.add_layer(Layer(name="Black", color="#000000", paths=[[(5.0, 0.0), (5.0, 10.0)]]))
+    dlg = AxiDrawDialog(proj)
+    qtbot.addWidget(dlg)
+    dlg._transport = _PausingTransport()
+    dlg._pause_check.setChecked(True)
+    dlg._scope_all_radio.setChecked(True)
+    dlg._on_plot()
+    _wait(qtbot, lambda: dlg._plot_state != "plotting")
+    yield dlg
+    if dlg._worker is not None and dlg._worker.isRunning():
+        dlg._worker.cancel()
+        dlg._worker.wait(3000)
+
+
+class TestPenSwapLayerPaused:
+    def test_pause_mid_layer_offers_resume_not_next_pen(self, layer_paused_dialog):
+        dlg = layer_paused_dialog
+        assert dlg._plot_state == "paused"
+        assert dlg._resume_svg == "RESUME-0"
+        assert dlg._resume_btn.isEnabled() and dlg._stop_btn.isEnabled()
+        assert not dlg._swap_panel.isVisibleTo(dlg)
+        assert len(_plots_of(dlg._transport)) == 1
+
+    def test_resume_finishes_the_layer_then_asks_for_next_pen(self, layer_paused_dialog, qtbot):
+        dlg = layer_paused_dialog
+        dlg._pen_pos_down.setValue(33)
+        seen = []
+        orig = dlg._transport.plot_svg
+        dlg._transport.plot_svg = lambda svg, settings, *a, **k: (
+            seen.append(settings["pen_pos_down"]), orig(svg, settings, *a, **k))[1]
+        dlg._on_resume()
+        _wait(qtbot, lambda: dlg._plot_state == "swap")
+        plots = _plots_of(dlg._transport)
+        assert plots[1] == ("plot", "RESUME-0", True)  # same layer, resumed
+        assert seen == [33]  # pen heights re-tuned during the pause apply
+        dlg._on_swap_continue()
+        _wait(qtbot, lambda: dlg._plot_state == "idle")
+        assert len(_plots_of(dlg._transport)) == 3
+        assert not dlg._worker.isRunning() or dlg._worker.wait(3000)
+
+    def test_manual_controls_use_paused_path_and_resume_uses_new_token(self, layer_paused_dialog, qtbot):
+        dlg = layer_paused_dialog
+        assert all(b.isEnabled() for b in dlg._manual_buttons)
+        _manual(dlg, qtbot, "walk_home")
+        assert ("paused", "walk_home", "RESUME-0") in dlg._transport.calls
+        dlg._on_resume()
+        _wait(qtbot, lambda: dlg._plot_state == "swap")
+        assert _plots_of(dlg._transport)[1] == ("plot", "RESUME-0+walk_home", True)
+
+    def test_stop_cancels_device_job_and_ends_plot(self, layer_paused_dialog, qtbot):
+        dlg = layer_paused_dialog
+        dlg._on_stop()
+        _wait(qtbot, lambda: dlg._plot_state == "idle" and not dlg._worker.isRunning())
+        assert ("cancel", "RESUME-0") in dlg._transport.calls
+        assert len(_plots_of(dlg._transport)) == 1  # second layer never plotted
+        assert dlg._resume_svg is None
+
+
+def test_layer_stopped_without_resume_data_ends_plot(qtbot, monkeypatch):
+    """A layer that stops with no way to resume must not roll on to the next."""
+    from PyQt6.QtWidgets import QMessageBox
+
+    from plottter.gui.dialogs.axidraw_dialog import AxiDrawDialog
+    from plottter.models import Canvas, Layer, Project
+
+    errors = []
+    for name in ("information", "warning"):
+        monkeypatch.setattr(QMessageBox, name, lambda *a, **k: None)
+    monkeypatch.setattr(QMessageBox, "critical", lambda *a, **k: errors.append(a[2]))
+    proj = Project(name="P", canvas=Canvas.from_preset("A4"))
+    proj.add_layer(Layer(name="Teal", color="#1F515B", paths=[[(0.0, 0.0), (10.0, 10.0)]]))
+    proj.add_layer(Layer(name="Black", color="#000000", paths=[[(5.0, 0.0), (5.0, 10.0)]]))
+    dlg = AxiDrawDialog(proj)
+    qtbot.addWidget(dlg)
+    dlg._transport = _PausingTransport(token=None)
+    dlg._pause_check.setChecked(True)
+    dlg._scope_all_radio.setChecked(True)
+    dlg._on_plot()
+    _wait(qtbot, lambda: dlg._plot_state == "idle" and not dlg._worker.isRunning())
+    assert len(_plots_of(dlg._transport)) == 1
+    assert errors and "Teal" in errors[0]
