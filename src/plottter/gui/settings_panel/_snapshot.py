@@ -378,7 +378,10 @@ class _SnapshotMixin:
             result["_source_image"] = (
                 self._preprocessed_color if wants_color else self._preprocessed_image
             )
-            result.update(self._get_preprocessing_params())
+            # Only the placement: the global adjustments (brightness, invert,
+            # ...) are already applied to _source_image, and their keys would
+            # overwrite generators' own same-named params.
+            result.update(self._image_placement_params())
 
         # Inject shared camera for 3D Scene generators
         if self._current_mode == "3D Scene":

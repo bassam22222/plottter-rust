@@ -126,3 +126,31 @@ def test_reset_triggers_single_preview_refresh(panel):
 
     panel._on_reset_preprocessing()
     assert panel._preprocess_timer.isActive()
+
+
+def test_global_adjustments_do_not_override_generator_params(panel) -> None:
+    """The global image adjustments are already baked into _source_image.
+
+    They used to be merged into the generator params too, overwriting
+    generators' own same-named controls (Stipple's brightness / invert, ...),
+    which then applied them a second time: global Invert + Stipple's Invert
+    off ended up inverting twice, i.e. not at all.
+    """
+    import numpy as np
+    from plottter.generators import GENERATORS
+
+    panel.on_mode_changed("Image to Lines")
+    panel.set_generator(GENERATORS["Stipple"]())
+    panel._preprocessed_image = np.full((20, 20), 128, dtype=np.uint8)
+
+    panel._param_widgets["invert"].setChecked(False)
+    panel._param_widgets["brightness"].setValue(0.0)
+    panel._invert_check.setChecked(True)
+    panel._bright_slider.setValue(40)
+
+    params = panel.get_params()
+    assert params["invert"] is False
+    assert params["brightness"] == 0.0
+    assert params["_source_image"] is panel._preprocessed_image
+    # Image placement is still passed: generators need it for compute_image_rect.
+    assert params["image_fit_mode"] == panel._image_fit_mode()
