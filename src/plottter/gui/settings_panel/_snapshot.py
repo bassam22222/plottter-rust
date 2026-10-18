@@ -545,7 +545,10 @@ class _SnapshotMixin:
                         if hasattr(self, "_get_enabled_map_categories")
                         else []
                     )
-                    cached = _cache_load(_cache_key(location, radius, extent, cats))
+                    road_detail = str(saved_params.get("road_detail", "standard"))
+                    cached = _cache_load(
+                        _cache_key(location, radius, extent, cats, road_detail=road_detail)
+                    )
                 except Exception:  # noqa: BLE001 — cache errors must not bubble up
                     cached = None
             if cached is not None:

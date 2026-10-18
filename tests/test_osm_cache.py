@@ -59,6 +59,14 @@ class TestCacheDir:
 # ---------------------------------------------------------------------------
 
 class TestCacheKey:
+    def test_road_detail_changes_key(self):
+        """'all_streets' fetches extra road types, so it must not reuse a
+        'standard' cache entry."""
+        cats = ["roads_major", "roads_minor"]
+        std = cache_mod.cache_key("Paris", 1.5, "radius", cats)
+        assert cache_mod.cache_key("Paris", 1.5, "radius", cats, road_detail="standard") == std
+        assert cache_mod.cache_key("Paris", 1.5, "radius", cats, road_detail="all_streets") != std
+
     def test_returns_16_hex_chars(self):
         key = cache_mod.cache_key("Paris", 1.5, "radius", ["roads_major"])
         assert len(key) == 16

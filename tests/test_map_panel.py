@@ -1754,3 +1754,32 @@ class TestPreviewFilteredByEnabledCategories:
         )
         for feat in canvas_widget._map_features:
             assert feat.tags.get("highway") == "primary"
+
+
+class TestRoadDetailReachesFetch:
+    """The Road Detail choice must reach the Overpass fetch: with it dropped,
+    'all_streets' fetched the 'standard' road types and the extra ones
+    (service, track, paths, cycleways) never appeared."""
+
+    def test_fetch_click_passes_road_detail(self, settings_panel):
+        settings_panel._param_widgets["road_detail"].setCurrentText("all_streets")
+        settings_panel._map_location_edit.setText("Kyoto, Japan")
+        worker_cls = MagicMock()
+        with (
+            patch("plottter.osm.cache.load", return_value=None),
+            patch("plottter.gui.settings_panel.workers._MapFetchWorker", worker_cls),
+        ):
+            settings_panel._on_fetch_map_clicked()
+        assert worker_cls.call_args.kwargs["road_detail"] == "all_streets"
+
+    def test_worker_passes_road_detail_to_fetch(self):
+        from plottter.gui.settings_panel.workers import _MapFetchWorker
+
+        worker = _MapFetchWorker(
+            location="Kyoto, Japan", radius_km=1.0, extent_mode="radius",
+            selectors=["roads_major", "roads_minor"], endpoint="",
+            road_detail="all_streets",
+        )
+        with patch("plottter.osm.fetch_map_data", return_value=_make_fake_map_data()) as fetch:
+            worker.run()
+        assert fetch.call_args.kwargs["road_detail"] == "all_streets"

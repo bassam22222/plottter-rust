@@ -30,13 +30,19 @@ def cache_key(
     radius_km: float,
     extent_mode: str,
     selectors: list[str],
+    *,
+    road_detail: str = "standard",
 ) -> str:
     """Return a 16-character hex cache key for the given fetch parameters.
 
     The key is the first 16 hex digits of the SHA-256 hash of the canonical
-    string ``"{location}|{round(radius_km,3)}|{extent_mode}|{sorted_selectors}"``.
+    string ``"{location}|{round(radius_km,3)}|{extent_mode}|{sorted_selectors}"``,
+    plus ``"|{road_detail}"`` when it isn't the default ``"standard"`` (the
+    road types fetched for ``roads_minor`` depend on it).
     """
     canonical = f"{location}|{round(radius_km, 3)}|{extent_mode}|{sorted(selectors)}"
+    if road_detail != "standard":
+        canonical += f"|{road_detail}"
     return hashlib.sha256(canonical.encode()).hexdigest()[:16]
 
 

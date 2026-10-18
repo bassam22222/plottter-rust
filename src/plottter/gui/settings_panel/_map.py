@@ -89,6 +89,7 @@ class _MapMixin:
         radius_km = float(params.get("radius_km", 1.5))
         extent_mode = str(params.get("extent_mode", "radius"))
         enabled_cats = self._get_enabled_map_categories(params)
+        road_detail = str(params.get("road_detail", "standard"))
 
         # Update the extent summary label with the current radius
         self._map_extent_label.setText(f"Extent: {radius_km:.3g}\u202fkm radius")
@@ -100,7 +101,9 @@ class _MapMixin:
             from plottter.osm.cache import cache_key as _cache_key
             from plottter.osm.cache import load as _cache_load
 
-            cache_hit_key = _cache_key(location, radius_km, extent_mode, enabled_cats)
+            cache_hit_key = _cache_key(
+                location, radius_km, extent_mode, enabled_cats, road_detail=road_detail
+            )
             cached = _cache_load(cache_hit_key)
         except Exception:  # noqa: BLE001 — cache errors must never surface
             pass
@@ -135,6 +138,7 @@ class _MapMixin:
             extent_mode=extent_mode,
             selectors=enabled_cats,
             endpoint=endpoint,
+            road_detail=road_detail,
         )
         worker.progress.connect(self._on_map_fetch_progress)
         worker.finished.connect(self._on_map_fetch_finished)

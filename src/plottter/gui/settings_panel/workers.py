@@ -229,6 +229,7 @@ class _MapFetchWorker(QThread):
         extent_mode: str,
         selectors: list,
         endpoint: str,
+        road_detail: str = "standard",
         cache_dir: "str | None" = None,
     ) -> None:
         super().__init__()  # no parent — prevent Qt parent-child destruction
@@ -242,6 +243,7 @@ class _MapFetchWorker(QThread):
         self._extent_mode = extent_mode
         self._selectors = selectors
         self._endpoint = endpoint
+        self._road_detail = road_detail
         self._cache_dir = cache_dir
 
     def run(self) -> None:
@@ -255,6 +257,7 @@ class _MapFetchWorker(QThread):
                 radius_km=self._radius_km,
                 extent_mode=self._extent_mode,
                 enabled_categories=self._selectors,
+                road_detail=self._road_detail,
                 endpoint=self._endpoint,
                 user_agent=user_agent,
                 progress_callback=self.progress.emit,
