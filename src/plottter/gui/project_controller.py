@@ -287,14 +287,20 @@ class ProjectController(QObject):
             )
             self._undo_stack.push(cmd)
 
-    def set_layer_opacity(self, layer_id: str, opacity: float) -> None:
-        """Set a layer's opacity (0.0–1.0, undoable)."""
+    def set_layer_opacity(
+        self, layer_id: str, opacity: float, merge_key: object = None
+    ) -> None:
+        """Set a layer's opacity (0.0–1.0, undoable).
+
+        Calls sharing a *merge_key* (one slider drag) form a single undo step.
+        """
         layer = self._project.get_layer(layer_id)
         if layer is not None:
             opacity = max(0.0, min(1.0, opacity))
             from plottter.gui.commands import SetLayerPropertyCommand
             cmd = SetLayerPropertyCommand(
-                self, layer_id, "opacity", opacity, layer.opacity, "Set Opacity"
+                self, layer_id, "opacity", opacity, layer.opacity, "Set Opacity",
+                merge_key=merge_key,
             )
             self._undo_stack.push(cmd)
 

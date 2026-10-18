@@ -131,7 +131,13 @@ class SetLayerPropertyCommand(QUndoCommand):
     """Change a single named property of a layer.
 
     Supports: name, color, visible, locked, opacity, pen_width_mm.
+
+    Commands pushed with the same non-None *merge_key* for the same layer and
+    property collapse into one undo step (e.g. all the ticks of one slider
+    drag).
     """
+
+    _MERGE_ID = 0x4C50  # any constant; QUndoStack only merges equal ids
 
     def __init__(
         self,
@@ -142,6 +148,7 @@ class SetLayerPropertyCommand(QUndoCommand):
         old_value: object,
         description: str | None = None,
         parent: QUndoCommand | None = None,
+        merge_key: object = None,
     ) -> None:
         super().__init__(description or f"Change Layer {prop_name.title()}", parent)
         self._controller = controller
@@ -149,6 +156,24 @@ class SetLayerPropertyCommand(QUndoCommand):
         self._prop_name = prop_name
         self._new_value = new_value
         self._old_value = old_value
+        self._merge_key = merge_key
+
+    def id(self) -> int:  # noqa: A003 — QUndoCommand API
+        return self._MERGE_ID if self._merge_key is not None else -1
+
+    def mergeWith(self, other: QUndoCommand) -> bool:  # noqa: N802 — Qt API
+        if not (
+            isinstance(other, SetLayerPropertyCommand)
+            and other._merge_key is not None
+            and other._merge_key is self._merge_key
+            and other._layer_id == self._layer_id
+            and other._prop_name == self._prop_name
+        ):
+            return False
+        self._new_value = other._new_value
+        # Dragged back to where it started: nothing left to undo.
+        self.setObsolete(self._new_value == self._old_value)
+        return True
 
     def redo(self) -> None:
         self._controller._raw_set_layer_property(

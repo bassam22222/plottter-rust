@@ -133,6 +133,10 @@ class _LayerItem(QWidget):
         self._opacity_slider.setFixedWidth(60)
         self._opacity_slider.setToolTip("Layer opacity")
         self._opacity_slider.valueChanged.connect(self._on_opacity_changed)
+        # A fresh token per drag: every tick of one drag merges into a
+        # single undo step; clicks and arrow keys stay separate steps.
+        self._opacity_drag: object | None = None
+        self._opacity_slider.sliderPressed.connect(self._on_opacity_drag_start)
         layout.addWidget(self._opacity_slider)
 
         self._opacity_label = QLabel(f"{round(opacity * 100)}%")
@@ -161,9 +165,13 @@ class _LayerItem(QWidget):
         self._lock_btn.setText("🔒" if self._locked else "🔓")
         self._controller.set_layer_locked(self.layer_id, self._locked)
 
+    def _on_opacity_drag_start(self) -> None:
+        self._opacity_drag = object()
+
     def _on_opacity_changed(self, value: int) -> None:
         self._opacity_label.setText(f"{value}%")
-        self._controller.set_layer_opacity(self.layer_id, value / 100.0)
+        merge_key = self._opacity_drag if self._opacity_slider.isSliderDown() else None
+        self._controller.set_layer_opacity(self.layer_id, value / 100.0, merge_key=merge_key)
 
     def mousePressEvent(self, event) -> None:  # type: ignore[override]
         """Forward click to the QListWidget so Ctrl/Shift+Click multi-select works.
