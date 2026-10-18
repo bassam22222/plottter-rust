@@ -158,45 +158,32 @@ class SettingsPanel(
         self._build_initial_ui()
 
     def _refresh_layer_combo(self, *_args: Any) -> None:
-        current = self._layer_combo.currentText()
-        self._layer_combo.blockSignals(True)
-        self._layer_combo.clear()
-        for layer in self._controller.current_project.layers:
-            self._layer_combo.addItem(layer.name, layer.id)
-        # Restore previous selection if possible
-        idx = self._layer_combo.findText(current)
-        if idx >= 0:
-            self._layer_combo.setCurrentIndex(idx)
-        self._layer_combo.blockSignals(False)
-
-        # Also refresh the mask target layer combo
-        current_mask = self._mask_target_layer_combo.currentText()
-        self._mask_target_layer_combo.blockSignals(True)
-        self._mask_target_layer_combo.clear()
-        for layer in self._controller.current_project.layers:
-            self._mask_target_layer_combo.addItem(layer.name, layer.id)
-        idx_mask = self._mask_target_layer_combo.findText(current_mask)
-        if idx_mask >= 0:
-            self._mask_target_layer_combo.setCurrentIndex(idx_mask)
-        self._mask_target_layer_combo.blockSignals(False)
-
-        # Also refresh the shape draw target layer combo
+        self._fill_layer_combo(self._layer_combo)
+        self._fill_layer_combo(self._mask_target_layer_combo)
         self._refresh_sd_layer_combo()
-
         # Also refresh the rasterize source layer combo
         self._refresh_source_layer_combo()
 
     def _refresh_sd_layer_combo(self, *_args: Any) -> None:
         """Refresh the Shape Drawing target-layer combo box."""
-        current_sd = self._sd_target_layer_combo.currentText()
-        self._sd_target_layer_combo.blockSignals(True)
-        self._sd_target_layer_combo.clear()
+        self._fill_layer_combo(self._sd_target_layer_combo)
+
+    def _fill_layer_combo(self, combo: Any) -> None:
+        """Re-list the project's layers in *combo*, keeping the selected one.
+
+        Selection is restored by layer id, not name: by name, renaming the
+        selected layer dropped the combo to the first layer, and of two
+        same-named layers the first always won.
+        """
+        current_id = combo.currentData()
+        combo.blockSignals(True)
+        combo.clear()
         for layer in self._controller.current_project.layers:
-            self._sd_target_layer_combo.addItem(layer.name, layer.id)
-        idx_sd = self._sd_target_layer_combo.findText(current_sd)
-        if idx_sd >= 0:
-            self._sd_target_layer_combo.setCurrentIndex(idx_sd)
-        self._sd_target_layer_combo.blockSignals(False)
+            combo.addItem(layer.name, layer.id)
+        idx = combo.findData(current_id)
+        if idx >= 0:
+            combo.setCurrentIndex(idx)
+        combo.blockSignals(False)
 
     def on_mode_changed(self, mode: str) -> None:
         """Called when the mode panel changes mode."""
