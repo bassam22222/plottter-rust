@@ -283,3 +283,47 @@ class TestPriorRunLookup:
             and l.generator_info.get("_generator_name") == "Pixel Art"
         ]
         assert tagged, "Every generated layer must carry the generator name"
+
+
+class TestDuplicatedRunLayer:
+    """A duplicated run layer is the user's own copy: regenerating the run
+    must not delete it (it used to carry the run's _generator_run_id)."""
+
+    def test_regenerate_keeps_duplicated_layer(self, qtbot):
+        from plottter.gui.project_controller import ProjectController
+
+        proj, lid = _make_project()
+        ctrl = ProjectController(proj)
+        ctrl.set_active_layer(lid)
+        panel = _build_panel(ctrl, qtbot)
+
+        panel._pending_multilayer_regen_run_id = None
+        panel._on_multilayer_generation_finished(_run_pixel_art_sync(proj.canvas, fill_density=0.3))
+        run_layer = next(
+            l for l in ctrl.current_project.layers
+            if isinstance(l.generator_info, dict) and l.generator_info.get("_generator_run_id")
+        )
+        old_run_id = run_layer.generator_info["_generator_run_id"]
+
+        copy = ctrl.duplicate_layer(run_layer.id)
+        copy_paths = [list(p) for p in copy.paths]
+        assert copy_paths
+
+        panel._pending_multilayer_regen_run_id = old_run_id
+        panel._on_multilayer_generation_finished(_run_pixel_art_sync(proj.canvas, fill_density=0.9))
+
+        kept = ctrl.get_layer(copy.id)
+        assert kept is not None, "regenerating the run deleted the user's copy"
+        assert [list(p) for p in kept.paths] == copy_paths
+
+    def test_duplicate_drops_only_the_run_id(self):
+        proj, _ = _make_project()
+        layer = Layer(
+            name="Run",
+            generator_info={"_generator_name": "Pixel Art", "_generator_run_id": "r1", "dot_mm": 0.5},
+        )
+        proj.add_layer(layer)
+        dup = proj.duplicate_layer(layer.id)
+        assert "_generator_run_id" not in dup.generator_info
+        assert dup.generator_info["dot_mm"] == 0.5
+        assert layer.generator_info["_generator_run_id"] == "r1"  # original untouched

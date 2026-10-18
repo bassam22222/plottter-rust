@@ -61,6 +61,11 @@ class Project:
         new_layer = copy.deepcopy(source)
         new_layer.id = str(uuid.uuid4())
         new_layer.name = f"{source.name} copy"
+        # The copy is the user's own layer, not part of the multi-layer run
+        # it came from. Regenerating a run removes every layer carrying its
+        # run id, so a copied id would delete the copy too.
+        if isinstance(new_layer.generator_info, dict):
+            new_layer.generator_info.pop("_generator_run_id", None)
         return new_layer
 
     def merge_layers(self, layer_ids: list[str]) -> Layer:
