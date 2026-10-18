@@ -717,11 +717,11 @@ class _UIBuildMixin:
         self._cmyk_raw_rgb = None  # type: ignore[var-annotated]
         self._last_sep_method: str | None = None
         # Background-work bookkeeping for the Cancel button.  Cancelled or
-        # superseded QThreads are parked in ``_color_sep_orphans`` until they
+        # superseded QThreads are parked in ``_orphaned_workers`` until they
         # exit so the Python wrapper is never collected mid-run.
         self._separation_worker: _SeparationWorker | None = None
         self._lines_running: bool = False
-        self._color_sep_orphans: list = []
+        self._orphaned_workers: list = []
 
         # ----------------------------------------------------------------
         # Mask Paint group (Mask Paint mode only)

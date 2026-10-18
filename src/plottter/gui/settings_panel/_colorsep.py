@@ -1057,9 +1057,9 @@ class _ColorSepMixin:
         hence the polling reaper instead of a blocking ``wait()`` that would
         freeze the GUI on a generator that never checks the cancel flag.
         """
-        orphans = getattr(self, "_color_sep_orphans", None)
+        orphans = getattr(self, "_orphaned_workers", None)
         if orphans is None:
-            orphans = self._color_sep_orphans = []
+            orphans = self._orphaned_workers = []
         orphans.append(worker)
         self._schedule_orphan_reap()
 
@@ -1069,7 +1069,7 @@ class _ColorSepMixin:
         QTimer.singleShot(250, self._reap_orphan_workers)
 
     def _reap_orphan_workers(self) -> None:
-        orphans = getattr(self, "_color_sep_orphans", None) or []
+        orphans = getattr(self, "_orphaned_workers", None) or []
         still_running = []
         for worker in orphans:
             if worker.isRunning():

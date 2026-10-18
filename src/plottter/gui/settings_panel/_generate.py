@@ -154,6 +154,12 @@ class _GenerateMixin:
         # (and future machinery) can inspect them without touching static params.
         params["_dynamic_overrides"] = dict(self._dynamic_overrides)
 
+        # A cancelled run may still be inside generate(). Dropping our ref to
+        # it lets Python free the QThread from the worker thread itself as
+        # run() returns, before Qt marks it finished: "QThread: Destroyed
+        # while thread is still running" and an abort. Park it until it exits.
+        if self._worker is not None and self._worker.isRunning():
+            self._orphan_worker(self._worker)
         self._worker = GeneratorWorker(self._generator, params, canvas)
         self._worker.progress.connect(self._on_progress)
         if getattr(self._generator, "emits_multiple_layers", False):

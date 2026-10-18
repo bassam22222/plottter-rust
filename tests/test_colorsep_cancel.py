@@ -185,7 +185,7 @@ def test_cancel_drops_queue_and_cancels_active_workers(running_pump):
     # No further workers were launched for the remaining queued layers.
     assert len(_FakeWorker.instances) == 3
     # Cancelled workers are parked until their thread exits.
-    assert set(panel._color_sep_orphans) == set(_FakeWorker.instances[1:])
+    assert set(panel._orphaned_workers) == set(_FakeWorker.instances[1:])
 
 
 def test_cancel_keeps_finished_layers_and_closes_macro_once(running_pump):
@@ -323,7 +323,7 @@ def test_cancel_stops_real_line_workers_and_reaps_threads(panel, qtbot):
     assert panel._gen_lines_btn.isEnabled()
     assert all(w.is_cancelled() for w in workers)
     # Threads exit promptly (they poll the flag) and the reaper drops them.
-    qtbot.waitUntil(lambda: not panel._color_sep_orphans, timeout=5000)
+    qtbot.waitUntil(lambda: not panel._orphaned_workers, timeout=5000)
     assert all(not w.isRunning() for w in workers)
     # Nothing was written to the layers and the macro is closed: the stack
     # holds the separation plus the (empty) Generate Lines macro, and a new
@@ -361,9 +361,9 @@ def test_cancel_discards_slow_separation_result(panel, qtbot):
         panel._color_sep_cancel_btn.click()
         assert panel._separate_btn.isEnabled()
         assert panel._separation_worker is None
-        assert worker in panel._color_sep_orphans
+        assert worker in panel._orphaned_workers
 
-        qtbot.waitUntil(lambda: not panel._color_sep_orphans, timeout=5000)
+        qtbot.waitUntil(lambda: not panel._orphaned_workers, timeout=5000)
         qtbot.wait(50)  # let any queued finished() delivery run
     assert calls == [1]
     assert panel._separated_layer_ids == []
@@ -396,7 +396,7 @@ def test_separation_started_after_cancel_still_applies(panel, qtbot):
         panel._on_separate()
         assert panel._separation_worker is not stale
         qtbot.waitUntil(lambda: len(panel._separated_layer_ids) == 4, timeout=10000)
-        qtbot.waitUntil(lambda: not panel._color_sep_orphans, timeout=5000)
+        qtbot.waitUntil(lambda: not panel._orphaned_workers, timeout=5000)
         qtbot.wait(50)
     # The stale 3-band result never replaced the live 4-band layers.
     assert len(panel._separated_layer_ids) == 4
