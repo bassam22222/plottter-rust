@@ -745,26 +745,37 @@ def optimize_or_opt(
 _3OPT_NEIGHBOR_K = 15  # Default number of nearest neighbors for 3-opt
 
 
-def _3opt_cost(paths: list[list[Point]], i: int, j: int, k: int) -> float:
-    """Compute the cost of the three edges removed in a 3-opt move.
+def _3opt_move_costs(
+    paths: list[list[Point]], i: int, j: int, k: int
+) -> tuple[float, list[float]]:
+    """Travel cost of the edges a 3-opt cut at (i, j, k) touches.
 
-    Returns the sum of Euclidean distances for the three edges:
-        dist(end[i], start[i+1]) + dist(end[j], start[j+1]) + dist(end[k], start[k+1])
-
-    Args:
-        paths: Current ordered list of polylines.
-        i: Index of the first cut point.
-        j: Index of the second cut point (i < j).
-        k: Index of the third cut point (j < k).
+    The cut splits the route into A = paths[..i], B = paths[i+1..j],
+    C = paths[j+1..k] and D = paths[k+1..].  Every move keeps the travel
+    inside each segment (reversing a segment reverses its hops too), so a
+    move changes only the three edges at the segment boundaries.  When D is
+    empty the third edge is the return to the origin, matching
+    :func:`calculate_travel_distance`.
 
     Returns:
-        Sum of the three removed edge lengths.
+        ``(current, moves)`` where *current* is the cost of the three edges
+        now and ``moves[m]`` their cost after ``_3opt_reconnect(..., m)``.
+        ``moves[m] - current`` is exactly the change in total travel.
     """
-    n = len(paths)
-    d1 = _dist(paths[i][-1], paths[i + 1][0]) if i + 1 < n else 0.0
-    d2 = _dist(paths[j][-1], paths[j + 1][0]) if j + 1 < n else 0.0
-    d3 = _dist(paths[k][-1], paths[k + 1][0]) if k + 1 < n else 0.0
-    return d1 + d2 + d3
+    a_end = paths[i][-1]
+    b_start, b_end = paths[i + 1][0], paths[j][-1]
+    c_start, c_end = paths[j + 1][0], paths[k][-1]
+    d_start = paths[k + 1][0] if k + 1 < len(paths) else (0.0, 0.0)
+    d = _dist
+    current = d(a_end, b_start) + d(b_end, c_start) + d(c_end, d_start)
+    moves = [
+        d(a_end, b_end) + d(b_start, c_start) + d(c_end, d_start),  # A B' C  D
+        d(a_end, b_start) + d(b_end, c_end) + d(c_start, d_start),  # A B  C' D
+        d(a_end, b_end) + d(b_start, c_end) + d(c_start, d_start),  # A B' C' D
+        d(a_end, c_start) + d(c_end, b_start) + d(b_end, d_start),  # A C  B  D
+        d(a_end, c_end) + d(c_start, b_end) + d(b_start, d_start),  # A C' B' D
+    ]
+    return current, moves
 
 
 def _rev_seg(seg: list[list[Point]]) -> list[list[Point]]:
@@ -866,10 +877,11 @@ def optimize_3opt(
 ) -> list[Polyline]:
     """Apply 3-opt improvement to a path ordering.
 
-    For each triple of positions (i, j, k) with i < j < k, try all 5
-    non-identity reconnection moves and accept the first one that reduces
-    total 3-edge cost (greedy first-improvement).  Uses a spatial neighbor
-    list to restrict the inner loops to spatially nearby paths.
+    For each triple of positions (i, j, k) with i < j < k, score all 5
+    non-identity reconnection moves from the segment endpoints and apply the
+    best one if it shortens total travel (greedy first-improvement over
+    triples).  Uses a spatial neighbor list to restrict the inner loops to
+    spatially nearby paths.
 
     Iteration budget: ``max(max_iterations, len(paths))``.
     Neighbor list is rebuilt every ~5% of iterations.
@@ -918,17 +930,13 @@ def optimize_3opt(
                     if k_idx <= j or k_idx >= n:
                         continue
 
-                    current_cost = _3opt_cost(route, i, j, k_idx)
-
-                    for move_id in range(5):
-                        candidate = _3opt_reconnect(route, i, j, k_idx, move_id)
-                        new_cost = _3opt_cost(candidate, i, j, k_idx)
-                        if new_cost < current_cost - 1e-9:
-                            route = candidate
-                            improved = True
-                            break
-
-                    if improved:
+                    current_cost, move_costs = _3opt_move_costs(route, i, j, k_idx)
+                    best_cost = min(move_costs)
+                    if best_cost < current_cost - 1e-9:
+                        route = _3opt_reconnect(
+                            route, i, j, k_idx, move_costs.index(best_cost)
+                        )
+                        improved = True
                         break
                 if improved:
                     break

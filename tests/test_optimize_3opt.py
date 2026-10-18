@@ -69,6 +69,22 @@ class TestOptimize3optDistanceReduction:
         after = calculate_travel_distance(result)
         assert after <= before + 1e-6
 
+    def test_never_worsens_a_2opt_route(self) -> None:
+        """3-opt after reorder + 2-opt must never add travel. With the old
+        scorer it made 21 of these 30 routes longer."""
+        from plottter.processing.optimize import optimize_2opt, reorder_paths
+        for seed in range(30):
+            rng = random.Random(seed)
+            paths = [
+                [(rng.uniform(0, 200), rng.uniform(0, 200)),
+                 (rng.uniform(0, 200), rng.uniform(0, 200))]
+                for _ in range(60)
+            ]
+            route = optimize_2opt(reorder_paths(paths))
+            before = calculate_travel_distance(route)
+            after = calculate_travel_distance(optimize_3opt(route))
+            assert after <= before + 1e-6, f"seed {seed}: {before:.2f} -> {after:.2f}"
+
     def test_preserves_path_count(self) -> None:
         """Result must have the same number of paths as input."""
         paths = make_point_paths(50, seed=7)

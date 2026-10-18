@@ -4,8 +4,9 @@ import math
 import pytest
 
 from plottter.processing.optimize import (
-    _3opt_cost,
+    _3opt_move_costs,
     _3opt_reconnect,
+    calculate_travel_distance,
     _build_3opt_neighbors,
 )
 
@@ -25,64 +26,55 @@ def make_paths(n: int = 10) -> list[list[tuple[float, float]]]:
 
 
 # ---------------------------------------------------------------------------
-# _3opt_cost
+# _3opt_move_costs
 # ---------------------------------------------------------------------------
 
-class Test3optCost:
-    def test_simple_known_distances(self) -> None:
-        # paths: p0=(0,0)→(1,0), p1=(2,0)→(3,0), p2=(5,0)→(6,0), p3=(10,0)→(11,0)
+class Test3optMoveCosts:
+    def test_current_cost_known_distances(self) -> None:
+        # p0=(0,0)→(1,0), p1=(2,0)→(3,0), p2=(5,0)→(6,0), p3=(10,0)→(11,0)
         paths = [
             [(0.0, 0.0), (1.0, 0.0)],
             [(2.0, 0.0), (3.0, 0.0)],
             [(5.0, 0.0), (6.0, 0.0)],
             [(10.0, 0.0), (11.0, 0.0)],
         ]
-        # cost = dist(end[0], start[1]) + dist(end[1], start[2]) + dist(end[2], start[3])
-        #      = dist((1,0),(2,0)) + dist((3,0),(5,0)) + dist((6,0),(10,0))
-        #      = 1.0 + 2.0 + 4.0 = 7.0
-        cost = _3opt_cost(paths, 0, 1, 2)
-        assert math.isclose(cost, 7.0, rel_tol=1e-9)
+        # (1,0)→(2,0) + (3,0)→(5,0) + (6,0)→(10,0) = 1 + 2 + 4
+        current, _ = _3opt_move_costs(paths, 0, 1, 2)
+        assert math.isclose(current, 7.0, rel_tol=1e-9)
 
-    def test_vertical_distances(self) -> None:
-        paths = [
-            [(0.0, 0.0), (0.0, 3.0)],
-            [(0.0, 7.0), (0.0, 10.0)],
-            [(0.0, 14.0), (0.0, 20.0)],
-        ]
-        # dist(end[0]=3, start[1]=7) = 4
-        # dist(end[1]=10, start[2]=14) = 4
-        # dist(end[2]=20, start[k+1]) where k=2 is last index → 0 (no next path)
-        cost = _3opt_cost(paths, 0, 1, 2)
-        assert math.isclose(cost, 8.0, rel_tol=1e-9)
-
-    def test_diagonal_distance(self) -> None:
-        paths = [
-            [(0.0, 0.0), (0.0, 0.0)],
-            [(3.0, 4.0), (3.0, 4.0)],
-            [(6.0, 8.0), (6.0, 8.0)],
-            [(9.0, 12.0), (9.0, 12.0)],
-        ]
-        # dist((0,0),(3,4)) = 5, dist((3,4),(6,8)) = 5, dist((6,8),(9,12)) = 5
-        cost = _3opt_cost(paths, 0, 1, 2)
-        assert math.isclose(cost, 15.0, rel_tol=1e-9)
-
-    def test_k_at_last_index_gives_zero_for_third_edge(self) -> None:
+    def test_last_cut_counts_return_to_origin(self) -> None:
+        """With nothing after C, the third edge is the trip home, as in
+        calculate_travel_distance — not free."""
         paths = [
             [(0.0, 0.0), (1.0, 0.0)],
             [(3.0, 0.0), (4.0, 0.0)],
             [(6.0, 0.0), (7.0, 0.0)],
         ]
-        # k=2 (last index), so edge3 = 0
-        cost = _3opt_cost(paths, 0, 1, 2)
-        # dist(end[0]=(1,0), start[1]=(3,0)) = 2
-        # dist(end[1]=(4,0), start[2]=(6,0)) = 2
-        # k is last index → 0
-        assert math.isclose(cost, 4.0, rel_tol=1e-9)
+        current, _ = _3opt_move_costs(paths, 0, 1, 2)
+        # 2 + 2 + (7,0)→origin 7
+        assert math.isclose(current, 11.0, rel_tol=1e-9)
 
-    def test_returns_float(self) -> None:
-        paths = make_paths(5)
-        result = _3opt_cost(paths, 0, 1, 2)
-        assert isinstance(result, float)
+    @pytest.mark.parametrize("seed", range(5))
+    def test_move_costs_match_full_travel_change(self, seed: int) -> None:
+        """For every cut and move, moves[m] - current equals the real change
+        in total travel. The old scorer measured swaps at the wrong edge."""
+        import random
+        rng = random.Random(seed)
+        paths = [
+            [(rng.uniform(0, 100), rng.uniform(0, 100)) for _ in range(rng.randint(1, 3))]
+            for _ in range(8)
+        ]
+        base = calculate_travel_distance(paths)
+        n = len(paths)
+        for i in range(n - 2):
+            for j in range(i + 1, n - 1):
+                for k in range(j + 1, n):
+                    current, moves = _3opt_move_costs(paths, i, j, k)
+                    for m in range(5):
+                        after = calculate_travel_distance(_3opt_reconnect(paths, i, j, k, m))
+                        assert math.isclose(
+                            moves[m] - current, after - base, abs_tol=1e-9
+                        ), (i, j, k, m)
 
 
 # ---------------------------------------------------------------------------
