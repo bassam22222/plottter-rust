@@ -319,3 +319,75 @@ class TestDynamicOverridesRoundTrip:
 
         info = loaded.layers[0].generator_info
         assert info.get("_dynamic_overrides") == {}
+
+
+class TestSafeSave:
+    """Saving over an existing project must never leave it half-written."""
+
+    _SAVE_BIG_WITH_SIZE_LIMIT = """
+import resource, signal, sys
+from plottter.io.project_file import save_project
+from plottter.models.canvas import Canvas
+from plottter.models.layer import Layer
+from plottter.models.project import Project
+
+layer = Layer(name="Big")
+layer.add_paths([[(float(i), 0.0), (float(i), 50.0)] for i in range(500)])
+project = Project(name="Big", canvas=Canvas.from_preset("A4"), layers=[layer])
+# Like a full disk: writes past 1 KB fail with EFBIG.
+signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+resource.setrlimit(resource.RLIMIT_FSIZE, (1024, 1024))
+try:
+    save_project(project, sys.argv[1])
+except OSError:
+    sys.exit(3)
+sys.exit(0)
+"""
+
+    @pytest.mark.skipif(os.name != "posix", reason="uses RLIMIT_FSIZE")
+    def test_failed_write_keeps_the_existing_file(self, tmp_path):
+        import subprocess
+        import sys
+
+        filepath = tmp_path / "art.plottter"
+        save_project(_make_project(), str(filepath))
+        before = filepath.read_bytes()
+        assert len(before) < 1024
+
+        result = subprocess.run(
+            [sys.executable, "-c", self._SAVE_BIG_WITH_SIZE_LIMIT, str(filepath)],
+            capture_output=True, text=True,
+        )
+        assert result.returncode == 3, result.stderr  # the save reported failure
+
+        assert filepath.read_bytes() == before
+        assert load_project(str(filepath)).name == "My Art"
+        assert os.listdir(tmp_path) == ["art.plottter"]  # no temp file left behind
+
+    def test_overwrite_keeps_file_permissions(self, tmp_path):
+        filepath = tmp_path / "art.plottter"
+        save_project(_make_project(), str(filepath))
+        os.chmod(filepath, 0o640)
+        save_project(_make_project(), str(filepath))
+        assert (os.stat(filepath).st_mode & 0o777) == 0o640
+
+    def test_new_file_uses_normal_permissions(self, tmp_path):
+        umask = os.umask(0o022)
+        try:
+            filepath = tmp_path / "new.plottter"
+            save_project(_make_project(), str(filepath))
+        finally:
+            os.umask(umask)
+        assert (os.stat(filepath).st_mode & 0o777) == 0o644
+
+    @pytest.mark.skipif(os.name != "posix", reason="symlinks")
+    def test_save_through_symlink_updates_the_target(self, tmp_path):
+        target = tmp_path / "real.plottter"
+        link = tmp_path / "link.plottter"
+        save_project(_make_project(), str(target))
+        link.symlink_to(target)
+        project = _make_project()
+        project.name = "Renamed"
+        save_project(project, str(link))
+        assert link.is_symlink()
+        assert load_project(str(target)).name == "Renamed"

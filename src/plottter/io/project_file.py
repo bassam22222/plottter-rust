@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import gzip
 import json
+import os
+import stat
+import tempfile
 from typing import Any
 
 from plottter.models.canvas import Canvas
@@ -30,11 +34,8 @@ def save_project(project: Project, filepath: str) -> None:
     data = _project_to_dict(project)
     payload = json.dumps(data, separators=(",", ":")).encode("utf-8")
     if len(payload) > _GZIP_THRESHOLD_BYTES:
-        with gzip.open(filepath, "wb") as fh:
-            fh.write(payload)
-    else:
-        with open(filepath, "wb") as fh:
-            fh.write(payload)
+        payload = gzip.compress(payload)
+    _write_atomic(filepath, payload)
 
 
 def load_project(filepath: str) -> Project:
@@ -154,6 +155,38 @@ def _dict_to_layer(data: dict[str, Any]) -> Layer:
 # ---------------------------------------------------------------------------
 # I/O helper
 # ---------------------------------------------------------------------------
+
+
+def _write_atomic(filepath: str, payload: bytes) -> None:
+    """Replace *filepath* with *payload* so it is never left half-written.
+
+    Writing in place truncates the old file first, so a crash, a full disk
+    or a dropped network share mid-write lost the project. Instead write a
+    temp file beside it, flush it to disk, then rename it over the original
+    (atomic on one filesystem). A symlinked path updates its target, and an
+    existing file keeps its permissions.
+    """
+    target = os.path.realpath(filepath)
+    fd, tmp = tempfile.mkstemp(
+        prefix=f".{os.path.basename(target)}.", suffix=".tmp", dir=os.path.dirname(target)
+    )
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+        try:
+            mode = stat.S_IMODE(os.stat(target).st_mode)
+        except FileNotFoundError:
+            umask = os.umask(0)
+            os.umask(umask)
+            mode = 0o666 & ~umask  # what open() would have created
+        os.chmod(tmp, mode)
+        os.replace(tmp, target)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
 
 
 def _read_bytes(filepath: str) -> bytes:
