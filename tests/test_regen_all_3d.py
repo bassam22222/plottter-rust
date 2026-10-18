@@ -314,3 +314,41 @@ class TestMenuAction:
         expected = QKeySequence("Ctrl+Shift+G").toString()
         actual = win._act_regen_all_3d.shortcut().toString()
         assert actual == expected, f"expected Ctrl+Shift+G, got {actual!r}"
+
+
+# ---------------------------------------------------------------------------
+# Cancel closes the undo macro
+# ---------------------------------------------------------------------------
+
+class TestCancel:
+    def test_cancel_closes_undo_macro(self, qtbot, monkeypatch):
+        """A cancelled GeneratorWorker emits nothing, so the macro used to stay
+        open and swallow every later undoable action."""
+        from plottter.generators.scene3d_generator import Scene3DGenerator
+        from plottter.gui.project_controller import ProjectController
+
+        def slow_generate(self, params, canvas, progress_callback=None, cancelled_callback=None):
+            while not cancelled_callback():
+                time.sleep(0.01)
+            return []
+
+        monkeypatch.setattr(Scene3DGenerator, "generate", slow_generate)
+
+        proj, lid1, lid2 = _make_project_two_cubes()
+        ctrl = ProjectController(proj)
+        ctrl.set_active_layer(lid1)
+        win = _build_win(ctrl, qtbot)
+        before = ctrl.undo_stack.count()
+
+        win._on_regenerate_all_3d()
+        worker = win._regen3d_worker
+        win._regen3d_progress.canceled.emit()  # what the Cancel button sends
+        qtbot.waitUntil(lambda: not worker.isRunning(), timeout=5000)
+        qtbot.wait(50)
+
+        # The cancelled run's (empty) macro is on the stack; a later edit is
+        # its own entry, not folded into it.
+        ctrl.set_layer_name(lid1, "Renamed")
+        assert ctrl.undo_stack.undoText() == "Rename Layer"
+        assert ctrl.undo_stack.count() == before + 2
+        assert ctrl.get_layer(lid2).paths == _DUMMY_PATHS  # not regenerated

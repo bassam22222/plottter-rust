@@ -75,20 +75,21 @@ class _GeneratorOpsMixin:
             f"Generating 3D layer 1 of {n}…", "Cancel", 0, n * 100, self
         )
         progress.setWindowModality(Qt.WindowModality.WindowModal)
+        # A cancelled GeneratorWorker emits nothing, so Cancel must end the
+        # run itself rather than wait for a result that never comes.
+        progress.canceled.connect(self._cancel_3d_regen)
         progress.show()
         self._regen3d_progress = progress
+        self._regen3d_worker = None
 
         # Wrap all path changes in a single undo macro
         self._controller.undo_stack.beginMacro("Regenerate All 3D Layers")
+        self._regen3d_active = True
         self._start_next_3d_regen()
 
     def _start_next_3d_regen(self) -> None:
         if self._regen3d_idx >= len(self._regen3d_layers):
             self._finish_3d_regen()
-            return
-
-        if self._regen3d_progress.wasCanceled():
-            self._finish_3d_regen(cancelled=True)
             return
 
         layer = self._regen3d_layers[self._regen3d_idx]
@@ -122,9 +123,12 @@ class _GeneratorOpsMixin:
         worker = GeneratorWorker(generator, params, canvas, parent=self)
 
         def on_progress(pct: int) -> None:
-            self._regen3d_progress.setValue(base_progress + pct)
+            if self._regen3d_active:
+                self._regen3d_progress.setValue(base_progress + pct)
 
         def on_finished(paths: list, lid: str = layer_id) -> None:
+            if not self._regen3d_active:
+                return  # finished just as the run was cancelled
             self._controller.set_layer_paths(lid, paths, "Regenerate 3D Layer")
             self._regen3d_idx += 1
             self._regen3d_progress.setValue(self._regen3d_idx * 100)
@@ -132,20 +136,13 @@ class _GeneratorOpsMixin:
             worker.deleteLater()
 
         def on_error(msg: str) -> None:
+            if not self._regen3d_active:
+                return
             QMessageBox.critical(self, "3D Regeneration Error", msg)
             self._regen3d_idx += 1
             self._regen3d_progress.setValue(self._regen3d_idx * 100)
             self._start_next_3d_regen()
             worker.deleteLater()
-
-        # Disconnect previous layer's cancel connection to avoid stacking
-        prev = getattr(self, "_regen3d_worker", None)
-        if prev is not None:
-            try:
-                self._regen3d_progress.canceled.disconnect(prev.cancel)
-            except (RuntimeError, TypeError):
-                pass
-        self._regen3d_progress.canceled.connect(worker.cancel)
 
         worker.progress.connect(on_progress)
         worker.finished.connect(on_finished)
@@ -153,7 +150,23 @@ class _GeneratorOpsMixin:
         self._regen3d_worker = worker
         worker.start()
 
+    def _cancel_3d_regen(self) -> None:
+        """Stop the running layer and close the undo macro now.
+
+        The worker is parented to the window, so it can finish its current
+        generate() in the background and is never destroyed while running;
+        its result is dropped.
+        """
+        if not getattr(self, "_regen3d_active", False):
+            return
+        if self._regen3d_worker is not None:
+            self._regen3d_worker.cancel()
+        self._finish_3d_regen(cancelled=True)
+
     def _finish_3d_regen(self, cancelled: bool = False) -> None:
+        if not self._regen3d_active:
+            return
+        self._regen3d_active = False
         self._controller.undo_stack.endMacro()
         self._regen3d_progress.close()
         n = len(self._regen3d_layers)
