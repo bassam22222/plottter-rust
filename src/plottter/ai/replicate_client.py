@@ -43,6 +43,27 @@ class ReplicateAPIError(Exception):
     """Raised on network failures, invalid key, rate limits, or model errors."""
 
 
+# Seconds any single network read/write may stall before giving up. Without
+# it a dropped connection hung the AI worker (and its progress dialog) forever.
+_HTTP_TIMEOUT_S = 60
+# Longest we wait for a prediction to finish, cold boots included.
+_PREDICTION_DEADLINE_S = 15 * 60
+
+
+def _urlopen(req: urllib.request.Request):
+    """``urlopen`` with a timeout; network failures become ReplicateAPIError.
+
+    HTTPError passes through unchanged so callers can map status codes.
+    """
+    try:
+        return urllib.request.urlopen(req, timeout=_HTTP_TIMEOUT_S)  # noqa: S310 — https Replicate URLs
+    except urllib.error.HTTPError:
+        raise
+    except (urllib.error.URLError, TimeoutError) as exc:
+        reason = getattr(exc, "reason", exc)
+        raise ReplicateAPIError(f"Couldn't reach Replicate: {reason}") from exc
+
+
 class ReplicateClient:
     """Thin wrapper around the Replicate REST API for Plottter AI features.
 
@@ -733,7 +754,7 @@ def _replicate_run(api_key: str, model: str, input_data: dict) -> object:
     )
 
     try:
-        with urllib.request.urlopen(req) as resp:
+        with _urlopen(req) as resp:
             response: dict = json.loads(resp.read().decode())
     except urllib.error.HTTPError as exc:
         body_text = exc.read().decode(errors="replace")
@@ -750,7 +771,15 @@ def _replicate_run(api_key: str, model: str, input_data: dict) -> object:
 
     # Poll until terminal status
     poll_url: str = response["urls"]["get"]
+    cancel_url: str | None = response["urls"].get("cancel")
+    deadline = time.monotonic() + _PREDICTION_DEADLINE_S
     while True:
+        if time.monotonic() > deadline:
+            _cancel_prediction(api_key, cancel_url)
+            raise ReplicateAPIError(
+                f"Replicate didn't finish within {_PREDICTION_DEADLINE_S // 60} "
+                "minutes, so the request was cancelled. Try again later."
+            )
         poll_req = urllib.request.Request(
             poll_url,
             headers={
@@ -759,7 +788,7 @@ def _replicate_run(api_key: str, model: str, input_data: dict) -> object:
             },
         )
         try:
-            with urllib.request.urlopen(poll_req) as resp:
+            with _urlopen(poll_req) as resp:
                 response = json.loads(resp.read().decode())
         except urllib.error.HTTPError as exc:
             body_text = exc.read().decode(errors="replace")
@@ -776,6 +805,23 @@ def _replicate_run(api_key: str, model: str, input_data: dict) -> object:
             raise ReplicateAPIError("Prediction was canceled")
 
         time.sleep(1)
+
+
+def _cancel_prediction(api_key: str, cancel_url: str | None) -> None:
+    """Best-effort cancel of a prediction we gave up on, so it stops billing."""
+    if not cancel_url:
+        return
+    req = urllib.request.Request(
+        cancel_url,
+        data=b"",
+        headers={"Authorization": f"Bearer {api_key}", "User-Agent": _USER_AGENT},
+        method="POST",
+    )
+    try:
+        with _urlopen(req):
+            pass
+    except Exception:  # noqa: BLE001 — we're already reporting the timeout
+        pass
 
 
 # ---------------------------------------------------------------------------
@@ -813,7 +859,7 @@ def _fetch_url_as_rgba(url: str | object) -> np.ndarray:
         pil = _PIL_Image.open(io.BytesIO(data)).convert("RGBA")
     else:
         req = urllib.request.Request(str(url), headers={"User-Agent": _USER_AGENT})
-        with urllib.request.urlopen(req) as resp:
+        with _urlopen(req) as resp:
             data = resp.read()
         pil = _PIL_Image.open(io.BytesIO(data)).convert("RGBA")
     return np.array(pil)
@@ -828,7 +874,7 @@ def _fetch_url_as_rgb(url: str | object) -> np.ndarray:
         pil = _PIL_Image.open(io.BytesIO(data)).convert("RGB")
     else:
         req = urllib.request.Request(str(url), headers={"User-Agent": _USER_AGENT})
-        with urllib.request.urlopen(req) as resp:
+        with _urlopen(req) as resp:
             data = resp.read()
         pil = _PIL_Image.open(io.BytesIO(data)).convert("RGB")
     return np.array(pil)
@@ -895,7 +941,7 @@ def _fetch_mask_as_binary(
         pil = _PIL_Image.open(io.BytesIO(data)).convert("L")
     else:
         req = urllib.request.Request(str(url), headers={"User-Agent": _USER_AGENT})
-        with urllib.request.urlopen(req) as resp:
+        with _urlopen(req) as resp:
             data = resp.read()
         pil = _PIL_Image.open(io.BytesIO(data)).convert("L")
 

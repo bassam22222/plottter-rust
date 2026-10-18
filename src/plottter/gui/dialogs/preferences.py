@@ -592,7 +592,8 @@ class PreferencesDialog(QDialog):
                     "User-Agent": _USER_AGENT,
                 },
             )
-            with urllib.request.urlopen(req) as resp:
+            # Runs on the GUI thread: keep a stalled network from freezing it.
+            with urllib.request.urlopen(req, timeout=15) as resp:  # noqa: S310
                 data = json.loads(resp.read().decode())
             username = data.get("username", "")
             status_msg = f"Connection successful! Signed in as: {username}" if username else "Connection successful! API key is valid."

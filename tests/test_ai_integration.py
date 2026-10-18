@@ -113,7 +113,7 @@ class TestReplicateRun:
 
         call_count = 0
 
-        def mock_urlopen(req):
+        def mock_urlopen(req, timeout=None):
             nonlocal call_count
             resp = MagicMock()
             resp.read.return_value = responses[call_count].read()
@@ -145,7 +145,7 @@ class TestReplicateRun:
         responses = [io.BytesIO(create_response), io.BytesIO(poll_failed)]
         call_count = 0
 
-        def mock_urlopen(req):
+        def mock_urlopen(req, timeout=None):
             nonlocal call_count
             resp = MagicMock()
             resp.read.return_value = responses[call_count].read()
@@ -172,7 +172,7 @@ class TestReplicateRun:
         responses = [io.BytesIO(create_response), io.BytesIO(poll_canceled)]
         call_count = 0
 
-        def mock_urlopen(req):
+        def mock_urlopen(req, timeout=None):
             nonlocal call_count
             resp = MagicMock()
             resp.read.return_value = responses[call_count].read()
@@ -1169,3 +1169,78 @@ class TestSegmentByBoxDiskCache:
                 )
 
         np.testing.assert_array_equal(r1, r2)
+
+
+# ---------------------------------------------------------------------------
+# Network timeouts: a stalled connection or stuck prediction must not hang
+# ---------------------------------------------------------------------------
+
+
+def _json_resp(payload: dict):
+    resp = MagicMock()
+    resp.read.return_value = json.dumps(payload).encode()
+    resp.__enter__ = lambda s: s
+    resp.__exit__ = MagicMock(return_value=False)
+    return resp
+
+
+class TestReplicateTimeouts:
+    _CREATED = {
+        "status": "starting",
+        "urls": {
+            "get": "https://api.replicate.com/v1/predictions/p1",
+            "cancel": "https://api.replicate.com/v1/predictions/p1/cancel",
+        },
+    }
+
+    def test_every_request_has_a_timeout(self) -> None:
+        from plottter.ai.replicate_client import _fetch_url_as_rgb, _replicate_run
+
+        timeouts = []
+        png = io.BytesIO()
+        from PIL import Image
+        Image.new("RGB", (2, 2)).save(png, format="PNG")
+        replies = iter([
+            _json_resp(self._CREATED),
+            _json_resp({"status": "succeeded", "output": "https://x/out.png"}),
+        ])
+
+        def fake(req, timeout=None):
+            timeouts.append(timeout)
+            if req.full_url.endswith("out.png"):
+                resp = _json_resp({})
+                resp.read.return_value = png.getvalue()
+                return resp
+            return next(replies)
+
+        with patch("urllib.request.urlopen", side_effect=fake), patch("time.sleep"):
+            out = _replicate_run("key", "owner/model:abc", {})
+            _fetch_url_as_rgb(out)
+        assert len(timeouts) == 3
+        assert all(t is not None and 0 < t <= 120 for t in timeouts)
+
+    def test_stuck_prediction_gives_up_and_cancels(self) -> None:
+        import plottter.ai.replicate_client as rc
+
+        urls = []
+
+        def fake(req, timeout=None):
+            urls.append((req.get_method(), req.full_url))
+            return _json_resp(self._CREATED)  # creates, then "starting" forever
+
+        clock = iter(range(0, 10**6, 60))  # each check is a minute later
+        with patch("urllib.request.urlopen", side_effect=fake), patch("time.sleep"), \
+                patch.object(rc.time, "monotonic", lambda: next(clock)):
+            with pytest.raises(rc.ReplicateAPIError, match="didn't finish"):
+                rc._replicate_run("key", "owner/model:abc", {})
+        assert urls[-1] == ("POST", self._CREATED["urls"]["cancel"])
+        assert len(urls) < 30
+
+    def test_network_failure_is_a_readable_api_error(self) -> None:
+        import urllib.error
+
+        from plottter.ai.replicate_client import ReplicateAPIError, _replicate_run
+
+        with patch("urllib.request.urlopen", side_effect=urllib.error.URLError(TimeoutError("timed out"))):
+            with pytest.raises(ReplicateAPIError, match="Couldn't reach Replicate: timed out"):
+                _replicate_run("key", "owner/model:abc", {})
