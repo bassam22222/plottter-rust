@@ -32,6 +32,7 @@ class _Scene3dMixin:
         siblings = [
             layer for layer in project.layers
             if layer.id != generated_layer_id
+            and not layer.locked  # read-only: left as drawn
             and isinstance(layer.generator_info, dict)
             and layer.generator_info.get("mode") == "3D Scene"
         ]

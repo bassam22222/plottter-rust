@@ -23,9 +23,20 @@ from .workers import (
 class _ProcessingOpsMixin:
     """Mixin providing path processing operations for MainWindow."""
 
+    def _refuse_locked(self, layer: Layer | None, title: str) -> bool:
+        """Tell the user and return True if *layer* is locked (read-only)."""
+        if layer is None or not layer.locked:
+            return False
+        from plottter.gui.project_controller import locked_layer_message
+
+        QMessageBox.information(self, title, locked_layer_message([layer], title))
+        return True
+
     def _on_simplify_layer(self) -> None:
         layer_id = self._controller.active_layer_id
         layer = self._controller.get_layer(layer_id) if layer_id else None
+        if self._refuse_locked(layer, "Simplify Paths"):
+            return
         if layer is None or not layer.paths:
             return
         from plottter.gui.dialogs.simplify_dialog import SimplifyDialog
@@ -39,6 +50,8 @@ class _ProcessingOpsMixin:
     def _on_merge_layer(self) -> None:
         layer_id = self._controller.active_layer_id
         layer = self._controller.get_layer(layer_id) if layer_id else None
+        if self._refuse_locked(layer, "Merge Nearby Paths"):
+            return
         if layer is None or not layer.paths:
             return
         from plottter.gui.dialogs.merge_dialog import MergeDialog
@@ -52,6 +65,8 @@ class _ProcessingOpsMixin:
     def _on_clip_layer(self) -> None:
         layer_id = self._controller.active_layer_id
         layer = self._controller.get_layer(layer_id) if layer_id else None
+        if self._refuse_locked(layer, "Clip to Canvas"):
+            return
         if layer is None or not layer.paths:
             return
         bounds = self._controller.current_project.canvas.drawing_area()
@@ -62,6 +77,8 @@ class _ProcessingOpsMixin:
     def _on_weld_layer(self) -> None:
         layer_id = self._controller.active_layer_id
         layer = self._controller.get_layer(layer_id) if layer_id else None
+        if self._refuse_locked(layer, "Remove Duplicate Segments"):
+            return
         if layer is None or not layer.paths:
             return
 
@@ -122,6 +139,8 @@ class _ProcessingOpsMixin:
         """Run the full optimization pipeline on the selected layer."""
         layer_id = self._controller.active_layer_id
         layer = self._controller.get_layer(layer_id) if layer_id else None
+        if self._refuse_locked(layer, "Optimize"):
+            return
         if layer is None:
             QMessageBox.warning(self, "Optimize", "No selected layer to optimize.")
             return
@@ -145,6 +164,8 @@ class _ProcessingOpsMixin:
 
         layer_id = self._controller.active_layer_id
         layer = self._controller.get_layer(layer_id) if layer_id else None
+        if self._refuse_locked(layer, "Optimize Remotely"):
+            return
         if layer is None:
             QMessageBox.warning(self, "Optimize Remotely", "No selected layer to optimize.")
             return
@@ -205,6 +226,8 @@ class _ProcessingOpsMixin:
         """Show the Apply Brush dialog and replace the selected layer's paths."""
         layer_id = self._controller.active_layer_id
         layer = self._controller.get_layer(layer_id) if layer_id else None
+        if self._refuse_locked(layer, "Apply Brush"):
+            return
         if layer is None:
             QMessageBox.warning(self, "Apply Brush", "No selected layer to apply brush to.")
             return
@@ -251,6 +274,8 @@ class _ProcessingOpsMixin:
         """Show the Taper Paths dialog and replace the selected layer's paths."""
         layer_id = self._controller.active_layer_id
         layer = self._controller.get_layer(layer_id) if layer_id else None
+        if self._refuse_locked(layer, "Taper Paths"):
+            return
         if layer is None:
             QMessageBox.warning(self, "Taper Paths", "No selected layer to apply taper to.")
             return
@@ -300,6 +325,8 @@ class _ProcessingOpsMixin:
         """Show the Offset Paths dialog and replace the selected layer's paths."""
         layer_id = self._controller.active_layer_id
         layer = self._controller.get_layer(layer_id) if layer_id else None
+        if self._refuse_locked(layer, "Offset Paths"):
+            return
         if layer is None:
             QMessageBox.warning(self, "Offset Paths", "No selected layer. Please select a layer first.")
             return
@@ -348,6 +375,8 @@ class _ProcessingOpsMixin:
         """Show the Fill Closed Paths dialog and fill the selected layer's closed shapes."""
         layer_id = self._controller.active_layer_id
         layer = self._controller.get_layer(layer_id) if layer_id else None
+        if self._refuse_locked(layer, "Fill Closed Paths"):
+            return
         if layer is None:
             QMessageBox.warning(self, "Fill Closed Paths", "No selected layer. Please select a layer first.")
             return
@@ -427,6 +456,8 @@ class _ProcessingOpsMixin:
         """Trim the selected layer where other layers draw (Tools → Trim Under Layers…)."""
         layer_id = self._controller.active_layer_id
         layer = self._controller.get_layer(layer_id) if layer_id else None
+        if self._refuse_locked(layer, "Trim Under Layers"):
+            return
         if layer is None:
             QMessageBox.warning(self, "Trim Under Layers", "No selected layer. Please select a layer first.")
             return

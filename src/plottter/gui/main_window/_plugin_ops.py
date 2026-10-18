@@ -64,6 +64,8 @@ class _PluginOpsMixin:
 
         layer_id = self._controller.active_layer_id
         layer = self._controller.get_layer(layer_id) if layer_id else None
+        if self._refuse_locked(layer, plugin_cls.name):
+            return
         if layer is None:
             QMessageBox.warning(
                 self,

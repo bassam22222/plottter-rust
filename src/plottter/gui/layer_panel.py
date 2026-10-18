@@ -122,7 +122,10 @@ class _LayerItem(QWidget):
         # Lock toggle
         self._lock_btn = QPushButton("🔒" if locked else "🔓")
         self._lock_btn.setFixedSize(22, 22)
-        self._lock_btn.setToolTip("Toggle lock")
+        self._lock_btn.setToolTip(
+            "Lock: protect this layer's drawing from Generate, tools, Optimize "
+            "and Merge. You can still rename, recolour, hide, reorder and plot it."
+        )
         self._lock_btn.clicked.connect(self._on_lock_click)
         layout.addWidget(self._lock_btn)
 
@@ -496,6 +499,17 @@ class LayerPanel(QWidget):
             if len(self._controller.current_project.layers) <= 1:
                 QMessageBox.warning(self, "Cannot Delete", "A project must have at least one layer.")
                 return
+            layer = self._controller.get_layer(layer_id)
+            if layer is not None and layer.locked:
+                reply = QMessageBox.question(
+                    self,
+                    "Delete Locked Layer",
+                    f"“{layer.name}” is locked. Delete it anyway?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                if reply != QMessageBox.StandardButton.Yes:
+                    return
             self._controller.remove_layer(layer_id)
 
     def _on_duplicate(self) -> None:
@@ -510,6 +524,12 @@ class LayerPanel(QWidget):
             QMessageBox.information(self, "Merge Layers", "Select at least 2 layers to merge (Ctrl+Click to select multiple).")
             return
         merged = self._controller.merge_layers(ids)
+        if merged is None:
+            locked = self._controller.locked_layers(ids)
+            from plottter.gui.project_controller import locked_layer_message
+
+            QMessageBox.information(self, "Merge Layers", locked_layer_message(locked, "Merge Layers"))
+            return
         # Select the resulting merged layer as active
         for i in range(self._list.count()):
             item = self._list.item(i)

@@ -806,6 +806,20 @@ class _ColorSepMixin:
         if self._raw_image is None:
             QMessageBox.warning(self, "No Image", "Please load an image first.")
             return
+        # Re-separating replaces the previous separation's layers; a locked
+        # one is read-only, so refuse rather than delete it.
+        locked = (
+            self._controller.locked_layers(self._separated_layer_ids)
+            if self._separated_layer_ids
+            else []
+        )
+        if locked:
+            from plottter.gui.project_controller import locked_layer_message
+
+            QMessageBox.information(
+                self, "Separate Into Layers", locked_layer_message(locked, "Separate Into Layers")
+            )
+            return
 
         try:
             from plottter.io.image_import import downscale_to_max_pixels, preprocess

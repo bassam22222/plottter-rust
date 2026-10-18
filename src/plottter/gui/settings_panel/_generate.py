@@ -72,6 +72,27 @@ class _GenerateMixin:
             )
             return
 
+        # Locked layers are read-only: refuse before any work starts. A
+        # multi-layer generator replaces its previous run's layers instead of
+        # drawing on the target.
+        if getattr(self._generator, "emits_multiple_layers", False):
+            run_id = self._prior_multilayer_run_id()
+            check_ids = [
+                layer.id
+                for layer in self._controller.current_project.layers
+                if run_id
+                and isinstance(layer.generator_info, dict)
+                and layer.generator_info.get("_generator_run_id") == run_id
+            ]
+        else:
+            check_ids = [layer_id]
+        locked = self._controller.locked_layers(check_ids)
+        if locked:
+            from plottter.gui.project_controller import locked_layer_message
+
+            QMessageBox.information(self, "Generate", locked_layer_message(locked, "Generate"))
+            return
+
         params = self.get_params()
         canvas = self._controller.current_project.canvas
 
@@ -127,16 +148,7 @@ class _GenerateMixin:
         # "Layer 1"). _on_multilayer_generation_finished uses the captured
         # run id to replace that run instead of appending duplicates.
         if getattr(self._generator, "emits_multiple_layers", False):
-            prior_run_id: str | None = None
-            for proj_layer in self._controller.current_project.layers:
-                info = proj_layer.generator_info
-                if (
-                    isinstance(info, dict)
-                    and info.get("_generator_name") == self._generator.name
-                    and info.get("_generator_run_id")
-                ):
-                    prior_run_id = info["_generator_run_id"]
-            self._pending_multilayer_regen_run_id = prior_run_id
+            self._pending_multilayer_regen_run_id = self._prior_multilayer_run_id()
             # Capture the settings NOW — the panel currently shows exactly what
             # is being generated. Capturing later in _on_multilayer_generation_finished
             # is unsafe because removing the old run's layers can re-select a
@@ -263,6 +275,23 @@ class _GenerateMixin:
             return clip_to_bounds(paths, bounds)
         except Exception:  # noqa: BLE001 — never let clipping fail generation
             return paths
+
+    def _prior_multilayer_run_id(self) -> str | None:
+        """Run id of this generator's previous multi-layer run, if any.
+
+        Searches the whole project, not just the active layer: the user may
+        click Generate while still on the original empty "Layer 1".
+        """
+        prior_run_id: str | None = None
+        for proj_layer in self._controller.current_project.layers:
+            info = proj_layer.generator_info
+            if (
+                isinstance(info, dict)
+                and info.get("_generator_name") == self._generator.name
+                and info.get("_generator_run_id")
+            ):
+                prior_run_id = info["_generator_run_id"]
+        return prior_run_id
 
     def _on_multilayer_generation_finished(self, layer_specs: list) -> None:
         """Handle results from a multi-layer generator.

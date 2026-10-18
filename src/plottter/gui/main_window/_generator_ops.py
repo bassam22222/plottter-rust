@@ -53,17 +53,22 @@ class _GeneratorOpsMixin:
             self._settings_panel.flush_current_snapshot()
 
         project = self._controller.current_project
-        d3_layers = [
+        all_3d = [
             layer for layer in project.layers
             if isinstance(layer.generator_info, dict)
             and layer.generator_info.get("mode") == "3D Scene"
         ]
+        # Locked layers are read-only: leave them as drawn (they still
+        # occlude their siblings, which read their generator settings).
+        d3_layers = [layer for layer in all_3d if not layer.locked]
+        self._regen3d_skipped_locked = len(all_3d) - len(d3_layers)
 
         if not d3_layers:
             QMessageBox.information(
                 self,
                 "Regenerate All 3D Layers",
-                "No 3D Scene layers found in the project.",
+                "All 3D Scene layers are locked." if all_3d
+                else "No 3D Scene layers found in the project.",
             )
             return
 
@@ -176,8 +181,10 @@ class _GeneratorOpsMixin:
                 f"3D regeneration cancelled after {done}/{n} layers.", 4000
             )
         else:
+            skipped = getattr(self, "_regen3d_skipped_locked", 0)
+            note = f" ({skipped} locked layer{'s' if skipped != 1 else ''} left as is)" if skipped else ""
             self.statusBar().showMessage(
-                f"Regenerated {n} 3D layer{'s' if n != 1 else ''} successfully.", 5000
+                f"Regenerated {n} 3D layer{'s' if n != 1 else ''} successfully.{note}", 5000
             )
 
     # ------------------------------------------------------------------
@@ -197,6 +204,8 @@ class _GeneratorOpsMixin:
             return
         layer = self._controller.get_layer(layer_id)
         if layer is None or not layer.paths:
+            return
+        if self._controller.refuse_if_locked([layer_id], "Move Layer"):
             return
 
         old_paths = [list(p) for p in layer.paths]

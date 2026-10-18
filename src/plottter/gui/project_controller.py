@@ -40,6 +40,9 @@ class ProjectController(QObject):
     generator_info_changed = pyqtSignal(str)
     # Emitted when the project's saved masks change (save, delete, rename)
     masks_changed = pyqtSignal()
+    # Emitted with a user-facing message when an edit is refused because a
+    # layer is locked (the main window shows it in the status bar)
+    edit_blocked = pyqtSignal(str)
 
     def __init__(self, project: Project, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -191,6 +194,24 @@ class ProjectController(QObject):
     # Layer management (undo-aware public API)
     # ------------------------------------------------------------------
 
+    def locked_layers(self, layer_ids) -> list[Layer]:
+        """The layers among *layer_ids* that are locked."""
+        layers = (self._project.get_layer(i) for i in layer_ids)
+        return [layer for layer in layers if layer is not None and layer.locked]
+
+    def refuse_if_locked(self, layer_ids, action: str) -> bool:
+        """True (and emit ``edit_blocked``) if any of *layer_ids* is locked.
+
+        A locked layer is read-only: its paths can't be generated, edited,
+        processed or merged. Name, colour, visibility, opacity, order and
+        plotting stay available; deleting one asks first (layer panel).
+        """
+        locked = self.locked_layers(layer_ids)
+        if not locked:
+            return False
+        self.edit_blocked.emit(locked_layer_message(locked, action))
+        return True
+
     def add_layer(self, layer: Layer | None = None) -> Layer:
         """Add a new layer to the project (undoable)."""
         if layer is None:
@@ -230,8 +251,13 @@ class ProjectController(QObject):
         self._undo_stack.push(cmd)
         return new_layer
 
-    def merge_layers(self, layer_ids: list[str]) -> Layer:
-        """Merge multiple layers into one, remove the originals (undoable)."""
+    def merge_layers(self, layer_ids: list[str]) -> Layer | None:
+        """Merge multiple layers into one, remove the originals (undoable).
+
+        Returns None, changing nothing, if any of them is locked.
+        """
+        if self.refuse_if_locked(layer_ids, "Merge Layers"):
+            return None
         merged = self._project.merge_layers(layer_ids)
         from plottter.gui.commands import MergeLayersCommand
         cmd = MergeLayersCommand(self, layer_ids, merged)
@@ -316,6 +342,8 @@ class ProjectController(QObject):
         Callers should pass descriptive strings like "Generate", "Optimize Paths",
         "Simplify Paths", etc.
         """
+        if self.refuse_if_locked([layer_id], description):
+            return
         layer = self._project.get_layer(layer_id)
         if layer is not None:
             # Shallow copy list; Point tuples are immutable so this is safe
@@ -403,6 +431,8 @@ class ProjectController(QObject):
         can draw multiple shapes to build up a composition incrementally.
         Undo removes only the newly appended paths.
         """
+        if self.refuse_if_locked([layer_id], description):
+            return
         layer = self._project.get_layer(layer_id)
         if layer is not None and paths:
             from plottter.gui.commands import AppendPathsCommand
@@ -439,3 +469,10 @@ class ProjectController(QObject):
         if layer is not None:
             layer.generator_info = info
             self._set_modified(True)
+
+
+def locked_layer_message(layers, action: str) -> str:
+    """User-facing text for an edit refused because *layers* are locked."""
+    names = ", ".join(f"“{layer.name}”" for layer in layers)
+    verb, pronoun = ("is", "it") if len(layers) == 1 else ("are", "them")
+    return f"{action}: {names} {verb} locked. Unlock {pronoun} in the Layers panel to make changes."

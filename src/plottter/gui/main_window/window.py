@@ -140,6 +140,7 @@ class MainWindow(
         c.layer_removed.connect(self._update_status_bar)
         c.layer_changed.connect(self._update_status_bar)
         c.modified_changed.connect(self._update_title)
+        c.edit_blocked.connect(lambda msg: self.statusBar().showMessage(msg, 6000))
 
         # Undo/redo stack — enable/disable actions and update their text
         stack = c.undo_stack
