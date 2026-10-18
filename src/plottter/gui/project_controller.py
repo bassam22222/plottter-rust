@@ -409,6 +409,25 @@ class ProjectController(QObject):
             cmd = AppendPathsCommand(self, layer_id, paths, description)
             self._undo_stack.push(cmd)
 
+    def set_project_metadata(self, key: str, value: object) -> None:
+        """Set (or, with ``None``, remove) a project metadata entry.
+
+        Not undoable: these are UI placements saved with the project (3D
+        camera, map / image view, colour-sep line settings). Marks the
+        project modified when the value actually changes, so quitting after
+        only such an edit still prompts to save.
+        """
+        metadata = self._project.metadata
+        if value is None:
+            if key not in metadata:
+                return
+            del metadata[key]
+        else:
+            if metadata.get(key) == value:
+                return
+            metadata[key] = value
+        self._set_modified(True)
+
     def set_layer_generator_info(self, layer_id: str, info: dict | None) -> None:
         """Update a layer's generator_info (not undoable — UI metadata only).
 

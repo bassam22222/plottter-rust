@@ -656,14 +656,14 @@ class _ColorSepMixin:
         if project is None or not hasattr(project, "metadata"):
             return
         if self._color_sep_param_override is None:
-            project.metadata.pop(self._COLORSEP_META_KEY, None)
+            self._controller.set_project_metadata(self._COLORSEP_META_KEY, None)
             return
         gen_cls = self._color_sep_gen_combo.currentData()
-        project.metadata[self._COLORSEP_META_KEY] = {
+        self._controller.set_project_metadata(self._COLORSEP_META_KEY, {
             "generator": getattr(gen_cls, "name", ""),
             "preset": self._color_sep_preset_name(),
             "params": dict(self._color_sep_param_override),
-        }
+        })
 
     def _restore_colorsep_line_params_from_metadata(self) -> None:
         """Re-select the algorithm + preset and re-apply a persisted override."""

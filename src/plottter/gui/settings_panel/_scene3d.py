@@ -141,7 +141,7 @@ class _Scene3dMixin:
             return
         if project is None:
             return
-        project.metadata["scene3d_camera"] = self._get_camera_dict()
+        self._controller.set_project_metadata("scene3d_camera", self._get_camera_dict())
         # If 3D preview is active, debounce a wireframe refresh
         if (
             self._canvas_ref is not None

@@ -657,13 +657,13 @@ class _ImageMixin:
         try:
             project = self._controller.current_project
             if project is not None:
-                project.metadata["image_view"] = {
+                self._controller.set_project_metadata("image_view", {
                     "fit_mode": "custom",
                     "custom_w_mm": self._image_width_spin.value(),
                     "custom_h_mm": self._image_height_spin.value(),
                     "offset_x_mm": self._image_offset_x_spin.value(),
                     "offset_y_mm": self._image_offset_y_spin.value(),
-                }
+                })
         except Exception:  # noqa: BLE001 — persistence is best-effort
             pass
 

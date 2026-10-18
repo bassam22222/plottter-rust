@@ -213,7 +213,7 @@ class _MapMixin:
                 project = self._controller.current_project
                 if project is not None:
                     attribution = getattr(map_data, "attribution", "© OpenStreetMap contributors")
-                    project.metadata["map_attribution"] = attribution
+                    self._controller.set_project_metadata("map_attribution", attribution)
         except Exception:  # noqa: BLE001
             pass
 
@@ -358,6 +358,6 @@ class _MapMixin:
             if self._controller is not None:
                 project = self._controller.current_project
                 if project is not None:
-                    project.metadata["map_view"] = dict(self._map_view)
+                    self._controller.set_project_metadata("map_view", dict(self._map_view))
         except Exception:  # noqa: BLE001 — persistence is best-effort
             pass
