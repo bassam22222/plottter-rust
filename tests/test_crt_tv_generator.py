@@ -989,3 +989,15 @@ class TestPresets:
         img[16:, :] = [230, 57, 70]
         specs = self._run_preset("Arcade Cabinet", image=img)
         assert len(specs) >= 1
+
+
+def test_progress_reports_percent():
+    """GeneratorWorker expects 0–100; 0–1 left the bar stuck at 0%."""
+    from plottter.generators.crt_tv import CrtTvGenerator
+
+    seen = []
+    CrtTvGenerator().generate_layers(
+        _base_params(_make_basic6_image()), _make_canvas(), progress_callback=seen.append
+    )
+    assert seen and seen[-1] == 100
+    assert all(0 <= p <= 100 for p in seen)

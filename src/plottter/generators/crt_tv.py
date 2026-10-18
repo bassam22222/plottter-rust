@@ -425,6 +425,12 @@ class CrtTvGenerator(Generator):
         layer_specs: list[LayerSpec] = []
 
         for i, (pen_mask, hex_color) in enumerate(masks):
+            # Report and check cancel up front so pens skipped below
+            # (no pixels / no dots) still advance the bar.
+            if cancelled_callback and cancelled_callback():
+                break
+            if progress_callback:
+                progress_callback(100.0 * i / n_pens)
             # Pixels assigned to this pen that also survive the keep test
             active: np.ndarray = (pen_mask == 255) & keep_map
             rows_arr, cols_arr = np.where(active)
@@ -474,11 +480,9 @@ class CrtTvGenerator(Generator):
                         paths=paths,
                     )
                 )
-
+        else:  # every pen done, not cancelled
             if progress_callback:
-                progress_callback((i + 1) / n_pens)
-            if cancelled_callback and cancelled_callback():
-                break
+                progress_callback(100.0)
 
         return layer_specs
 

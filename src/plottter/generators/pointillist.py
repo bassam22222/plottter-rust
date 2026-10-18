@@ -279,6 +279,12 @@ class PointillistGenerator(Generator):
 
         layer_specs: list[LayerSpec] = []
         for i, (mask, hex_color) in enumerate(masks):
+            # Report and check cancel up front so pens skipped below
+            # (no pixels / no dots) still advance the bar.
+            if cancelled_callback and cancelled_callback():
+                break
+            if progress_callback:
+                progress_callback(100.0 * i / len(masks))
             if skip_white and hex_color.upper() == "#FFFFFF":
                 continue
             if not (mask == 255).any():
@@ -313,11 +319,9 @@ class PointillistGenerator(Generator):
                     generator_info=spec_info,
                 )
             )
-
+        else:  # every pen done, not cancelled
             if progress_callback:
-                progress_callback((i + 1) / len(masks))
-            if cancelled_callback and cancelled_callback():
-                break
+                progress_callback(100.0)
 
         return layer_specs
 
