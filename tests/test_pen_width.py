@@ -164,8 +164,8 @@ def test_svg_export_strokes_each_layer_at_its_pen_width(tmp_path):
     out = tmp_path / "out.svg"
     export_combined_svg(proj, str(out), {"stroke_width": 0.3, "registration_marks": False})
     svg = out.read_text()
-    assert 'id="layer_gel"' in svg and 'stroke-width="0.700mm"' in svg
-    assert 'stroke-width="0.300mm"' in svg
+    assert 'id="layer_gel"' in svg and 'stroke-width="0.700"' in svg
+    assert 'stroke-width="0.300"' in svg
 
 
 # ----------------------------------------------------------------------

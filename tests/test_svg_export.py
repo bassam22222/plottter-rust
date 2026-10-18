@@ -321,3 +321,64 @@ def test_combined_export_polyline_coordinates(tmp_path, canvas):
     assert "2.500" in content
     assert "3.000" in content
     assert "4.000" in content
+
+
+# ---------------------------------------------------------------------------
+# Units: the viewBox already maps 1 user unit to 1 mm
+# ---------------------------------------------------------------------------
+
+
+def _unitless_mm(value: str) -> float:
+    """Parse a length that must be in user units (= mm here), not '…mm'.
+
+    Inside a mm viewBox, '0.3mm' means 0.3 CSS mm *of user space* — about
+    3.78 user units, i.e. 1.13 mm on paper (rsvg at 254 dpi drew a 1 mm pen
+    10 mm wide). Plain numbers are mm.
+    """
+    assert value and value[-1].isdigit(), f"length {value!r} must be unitless"
+    return float(value)
+
+
+def test_stroke_widths_are_user_units(tmp_path, canvas):
+    layer = Layer(name="Pen", color="#000000", pen_width_mm=0.7,
+                  paths=[[(20.0, 20.0), (60.0, 20.0)]])
+    dots = Layer(name="Dots", color="#000000", paths=[[(30.0, 30.0), (30.01, 30.0)]],
+                 generator_info={"dot_diameter_mm": 0.5})
+    proj = Project(name="P", canvas=canvas)
+    proj.add_layer(layer)
+    proj.add_layer(dots)
+    out = str(tmp_path / "out.svg")
+    export_combined_svg(proj, out, {"registration_marks": True, "stroke_width": 0.3})
+    root = _parse_svg(out)
+    widths = {g.get("id"): g.get("stroke-width") for g in _find_all(root, "g")}
+    assert _unitless_mm(widths["layer_Pen"]) == pytest.approx(0.7)
+    assert _unitless_mm(widths["layer_Dots"]) == pytest.approx(0.5)
+    for line in _find_all(root, "line"):
+        _unitless_mm(line.get("stroke-width"))
+
+
+def test_registration_marks_sit_on_drawing_area_corners(tmp_path, canvas, layer_with_paths):
+    out = str(tmp_path / "out.svg")
+    export_layer_svg(layer_with_paths, canvas, out,
+                     {"registration_marks": True, "reg_mark_style": "corners"})
+    reg = [g for g in _find_all(_parse_svg(out), "g") if g.get("id") == "registration"][0]
+    x0, y0, x1, y1 = canvas.drawing_area()
+    centres = set()
+    for line in _find_all(reg, "line"):
+        xs = (_unitless_mm(line.get("x1")), _unitless_mm(line.get("x2")))
+        ys = (_unitless_mm(line.get("y1")), _unitless_mm(line.get("y2")))
+        centres.add((round(sum(xs) / 2, 3), round(sum(ys) / 2, 3)))
+    assert centres == {(x0, y0), (x1, y0), (x0, y1), (x1, y1)}
+
+
+def test_layer_specs_svg_stroke_widths_are_user_units(tmp_path, canvas):
+    from plottter.export.svg import export_layer_specs_svg
+    from plottter.generators.base import LayerSpec
+
+    specs = [LayerSpec(name="A", color="#ff0000", paths=[[(20.0, 20.0), (40.0, 20.0)]])]
+    out = str(tmp_path / "specs.svg")
+    export_layer_specs_svg(specs, canvas, out, {"registration_marks": True, "stroke_width": 0.4})
+    root = _parse_svg(out)
+    for el in _find_all(root, "g") + _find_all(root, "line"):
+        if el.get("stroke-width") is not None:
+            _unitless_mm(el.get("stroke-width"))

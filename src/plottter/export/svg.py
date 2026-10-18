@@ -1,4 +1,10 @@
-"""SVG export — primary export format for plotter art."""
+"""SVG export — primary export format for plotter art.
+
+Every document is ``width="Wmm" height="Hmm" viewBox="0 0 W H"``, so one user
+unit is one millimetre.  Lengths inside it (coordinates, stroke widths) are
+therefore plain numbers: a ``mm`` suffix there means CSS millimetres of user
+space and scales them again (3.78x at 96 dpi).
+"""
 
 from __future__ import annotations
 
@@ -51,16 +57,16 @@ def _add_registration_marks(
     def _cross(cx: float, cy: float) -> None:
         """Add a crosshair centred at (cx, cy)."""
         reg.add(dwg.line(
-            start=(f"{cx - arm:.3f}mm", f"{cy:.3f}mm"),
-            end=(f"{cx + arm:.3f}mm", f"{cy:.3f}mm"),
+            start=(f"{cx - arm:.3f}", f"{cy:.3f}"),
+            end=(f"{cx + arm:.3f}", f"{cy:.3f}"),
             stroke="#000000",
-            stroke_width=f"{sw}mm",
+            stroke_width=f"{sw}",
         ))
         reg.add(dwg.line(
-            start=(f"{cx:.3f}mm", f"{cy - arm:.3f}mm"),
-            end=(f"{cx:.3f}mm", f"{cy + arm:.3f}mm"),
+            start=(f"{cx:.3f}", f"{cy - arm:.3f}"),
+            end=(f"{cx:.3f}", f"{cy + arm:.3f}"),
             stroke="#000000",
-            stroke_width=f"{sw}mm",
+            stroke_width=f"{sw}",
         ))
 
     x0, y0, x1, y1 = canvas.drawing_area()  # drawing area extents
@@ -89,7 +95,7 @@ def _layer_group(
     Stroked at the layer's pen width when it has one, else *stroke_width*.
     """
     width = getattr(layer, "pen_width_mm", None) or stroke_width
-    group_attrs = {"stroke-width": f"{width:.3f}mm"}
+    group_attrs = {"stroke-width": f"{width:.3f}"}
     # Single-tap dot layers (e.g. Pointillist 'point' style) carry the pen tip
     # diameter as a render hint: stroke them at that true width with round caps
     # so each near-zero-length tap renders as a real dot at its physical size.
@@ -97,7 +103,7 @@ def _layer_group(
     if isinstance(gen_info, dict):
         dot_dia = gen_info.get("dot_diameter_mm")
         if isinstance(dot_dia, (int, float)) and dot_dia > 0.0:
-            group_attrs["stroke-width"] = f"{float(dot_dia):.3f}mm"
+            group_attrs["stroke-width"] = f"{float(dot_dia):.3f}"
             group_attrs["stroke-linecap"] = "round"
     g = dwg.g(
         id=f"layer_{_safe_xml_id(layer.name)}",
@@ -267,12 +273,12 @@ def export_layer_specs_svg(
             lines.append(
                 f'    <line x1="{cx - arm:.3f}" y1="{cy:.3f}"'
                 f' x2="{cx + arm:.3f}" y2="{cy:.3f}"'
-                f' stroke="#000000" stroke-width="{sw}mm"/>'
+                f' stroke="#000000" stroke-width="{sw}"/>'
             )
             lines.append(
                 f'    <line x1="{cx:.3f}" y1="{cy - arm:.3f}"'
                 f' x2="{cx:.3f}" y2="{cy + arm:.3f}"'
-                f' stroke="#000000" stroke-width="{sw}mm"/>'
+                f' stroke="#000000" stroke-width="{sw}"/>'
             )
 
         if reg_style in ("corners", "both"):
@@ -306,7 +312,7 @@ def export_layer_specs_svg(
             f' inkscape:label="{label}"'
             f' stroke="{spec.color}"'
             f' fill="none"'
-            f' stroke-width="{sw_mm:.3f}mm"{linecap_attr}>'
+            f' stroke-width="{sw_mm:.3f}"{linecap_attr}>'
         )
         for path in spec.paths:
             if len(path) < 2:

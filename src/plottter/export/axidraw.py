@@ -454,7 +454,7 @@ def _layer_to_svg_string(layer: "Layer", canvas: "Canvas", settings: dict) -> st
     )
 
     g = dwg.g(stroke=layer.color, fill="none",
-              stroke_width=f"{stroke_width:.3f}mm")
+              stroke_width=f"{stroke_width:.3f}")
     for path in layer.paths:
         if len(path) < 2:
             continue
@@ -521,7 +521,7 @@ def project_to_svg_string(
             id=f"layer_{_safe_xml_id(layer.name)}",
             stroke=layer.color,
             fill="none",
-            stroke_width=f"{stroke_width:.3f}mm",
+            stroke_width=f"{stroke_width:.3f}",
         )
         for path in layer.paths:
             if len(path) < 2:
