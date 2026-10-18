@@ -276,6 +276,58 @@ class TestMerge:
         result = merge_nearby_paths([path_a, path_b], threshold_mm=0.5)
         assert result == [[(0.0, 0.0), (5.0, 0.0), (10.0, 0.0)]]
 
+    def test_three_way_junction_keeps_all_geometry(self) -> None:
+        """Three endpoints meeting at one junction must not drop a path.
+
+        A absorbs B, so A's end moves to (20, 0). C's end is still near A's
+        *old* end; matching that stale endpoint used to reverse A and drop
+        its first vertex — losing B's whole 10→20 mm span.
+        """
+        path_a = [(0.0, 0.0), (10.0, 0.0)]
+        path_b = [(10.1, 0.0), (20.0, 0.0)]
+        path_c = [(10.0, 5.0), (10.05, 0.1)]
+        result = merge_nearby_paths([path_a, path_b, path_c], threshold_mm=0.5)
+        _assert_no_geometry_lost([path_a, path_b, path_c], result, 0.5)
+
+    def test_random_junctions_keep_all_geometry(self) -> None:
+        paths = _random_junction_paths(seed=1)
+        result = merge_nearby_paths(paths, threshold_mm=0.5)
+        _assert_no_geometry_lost(paths, result, 0.5)
+
+
+def _random_junction_paths(seed: int, n_nodes: int = 30, n_paths: int = 120):
+    """Short segments between a few shared nodes, endpoints jittered < 0.2 mm,
+    so many junctions have three or more endpoints (like a road map)."""
+    import random
+    rng = random.Random(seed)
+    nodes = [(rng.uniform(0, 100), rng.uniform(0, 100)) for _ in range(n_nodes)]
+
+    def jit(p):
+        return (p[0] + rng.uniform(-0.1, 0.1), p[1] + rng.uniform(-0.1, 0.1))
+
+    paths = []
+    for _ in range(n_paths):
+        a, b = rng.sample(nodes, 2)
+        mid = ((a[0] + b[0]) / 2 + rng.uniform(-5, 5), (a[1] + b[1]) / 2 + rng.uniform(-5, 5))
+        paths.append([jit(a), mid, jit(b)])
+    return paths
+
+
+def _assert_no_geometry_lost(paths, result, threshold) -> None:
+    """Every input segment is still drawn: its midpoint lies within *threshold*
+    of the output lines (merged endpoints are snapped to their gap midpoint,
+    which moves a segment by at most half the gap)."""
+    from shapely.geometry import MultiLineString, Point as SPoint
+    drawn = MultiLineString([p for p in result if len(p) >= 2])
+    for p in paths:
+        for a, b in zip(p, p[1:]):
+            mid = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+            gap = drawn.distance(SPoint(mid))
+            assert gap <= threshold, f"segment {a}->{b} lost ({gap:.2f} mm from output)"
+    out_pts = [pt for p in result for pt in p]
+    # Merging only joins paths: the output never has more vertices than the input.
+    assert len(out_pts) <= sum(len(p) for p in paths)
+
 
 # ---------------------------------------------------------------------------
 # Reorder (nearest-neighbour)
@@ -953,6 +1005,29 @@ class TestMergeFragments:
         path_c = [(10.3, 0.0), (15.0, 0.0)]
         result = merge_fragments([path_a, path_b, path_c], gap_tolerance_mm=0.5)
         assert len(result) == 1
+
+    def test_three_way_junction_keeps_all_geometry(self) -> None:
+        """Same stale-endpoint junction as TestMerge, through the end phase."""
+        path_a = [(0.0, 0.0), (10.0, 0.0)]
+        path_b = [(10.1, 0.0), (20.0, 0.0)]
+        path_c = [(10.0, 5.0), (10.05, 0.1)]
+        result = merge_fragments([path_a, path_b, path_c], gap_tolerance_mm=0.5)
+        _assert_no_geometry_lost([path_a, path_b, path_c], result, 0.5)
+
+    def test_start_phase_junction_keeps_all_geometry(self) -> None:
+        """A prepends B, so A's start moves to (-20, 0); C must not match A's
+        stale start at (0, 0)."""
+        path_a = [(0.0, 0.0), (10.0, 0.0)]
+        path_b = [(-20.0, 0.0), (-0.1, 0.0)]
+        path_c = [(0.0, 5.0), (-0.05, 0.1)]
+        result = merge_fragments([path_a, path_b, path_c], gap_tolerance_mm=0.5)
+        _assert_no_geometry_lost([path_a, path_b, path_c], result, 0.5)
+
+    def test_random_junctions_keep_all_geometry(self) -> None:
+        for seed in range(5):
+            paths = _random_junction_paths(seed=seed)
+            result = merge_fragments(paths, gap_tolerance_mm=0.5)
+            _assert_no_geometry_lost(paths, result, 0.5)
 
     def test_package_import(self) -> None:
         assert pkg_merge_fragments is merge_fragments

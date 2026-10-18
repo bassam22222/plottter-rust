@@ -13,7 +13,7 @@ def _find_and_snap(
     qy,            # float: query endpoint y
     cand_idxs,     # int64 ndarray: candidate endpoint indices (from cKDTree)
     endpoints,     # (2n, 2) float64 ndarray: all endpoints
-    consumed,      # (n,) bool ndarray: which paths are already consumed
+    consumed,      # (n,) bool ndarray: paths that may not be matched (consumed, or changed this pass)
     own_idx,       # int: index of the path being extended (excluded from match)
     reverse_if_end,  # int (1 or 0): 1 → reverse j when matched idx is odd (extend-from-end),
                      #               0 → reverse j when matched idx is even (prepend-from-start)
@@ -131,6 +131,9 @@ def merge_nearby_paths(paths: list[Polyline], threshold_mm: float = 0.5) -> list
 
         pts_array = np.array(endpoints, dtype=np.float64)
         tree = cKDTree(pts_array)
+        # Paths changed this pass have stale endpoints in the tree, so they
+        # are not candidates until the next pass rebuilds it.
+        blocked = consumed.copy()
 
         for i in range(n):
             if consumed[i]:
@@ -147,7 +150,7 @@ def merge_nearby_paths(paths: list[Polyline], threshold_mm: float = 0.5) -> list
 
             indices_arr = np.asarray(indices, dtype=np.int64)
             best_j, best_rev, mid_x, mid_y, coincident = _find_and_snap(
-                end_pt[0], end_pt[1], indices_arr, pts_array, consumed, i, 1
+                end_pt[0], end_pt[1], indices_arr, pts_array, blocked, i, 1
             )
 
             if best_j >= 0:
@@ -158,6 +161,7 @@ def merge_nearby_paths(paths: list[Polyline], threshold_mm: float = 0.5) -> list
                 else:
                     working[i] = working[i][:-1] + [(mid_x, mid_y)] + working[best_j][1:]
                 consumed[best_j] = True
+                blocked[i] = blocked[best_j] = True
                 changed = True
 
     return [working[i] for i in range(n) if not consumed[i]]
@@ -228,6 +232,9 @@ def merge_fragments(
 
         pts_array = np.array(endpoints, dtype=np.float64)
         tree = cKDTree(pts_array)
+        # Paths changed this pass have stale endpoints in the tree, so they
+        # are not candidates until the next pass rebuilds it.
+        blocked = consumed.copy()
 
         for i in range(n):
             if consumed[i]:
@@ -242,7 +249,7 @@ def merge_fragments(
             if end_idxs:
                 end_arr = np.asarray(end_idxs, dtype=np.int64)
                 best_j, best_rev, mid_x, mid_y, coincident = _find_and_snap(
-                    end_pt[0], end_pt[1], end_arr, pts_array, consumed, i, 1
+                    end_pt[0], end_pt[1], end_arr, pts_array, blocked, i, 1
                 )
                 if best_j >= 0:
                     if best_rev:
@@ -252,6 +259,7 @@ def merge_fragments(
                     else:
                         working[i] = working[i][:-1] + [(mid_x, mid_y)] + working[best_j][1:]
                     consumed[best_j] = True
+                    blocked[i] = blocked[best_j] = True
                     changed = True
                     # Skip phase B this pass; the next outer iteration will
                     # rebuild the tree and try again.
@@ -264,7 +272,7 @@ def merge_fragments(
             if start_idxs:
                 start_arr = np.asarray(start_idxs, dtype=np.int64)
                 best_j, best_rev, mid_x, mid_y, coincident = _find_and_snap(
-                    start_pt[0], start_pt[1], start_arr, pts_array, consumed, i, 0
+                    start_pt[0], start_pt[1], start_arr, pts_array, blocked, i, 0
                 )
                 if best_j >= 0:
                     if best_rev:
@@ -275,6 +283,7 @@ def merge_fragments(
                     else:
                         working[i] = working[best_j][:-1] + [(mid_x, mid_y)] + working[i][1:]
                     consumed[best_j] = True
+                    blocked[i] = blocked[best_j] = True
                     changed = True
 
     return [working[i] for i in range(n) if not consumed[i]]
