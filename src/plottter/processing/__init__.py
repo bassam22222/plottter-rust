@@ -24,6 +24,7 @@ from plottter.processing.taper import taper_paths
 from plottter.processing.offset import offset_paths
 from plottter.processing.scale import scale_paths_to_canvas
 from plottter.processing.join import join_at_junctions
+from plottter.processing.split import split_paths_by_mask
 from plottter.processing.pipeline import (
     OptimizationResult,
     run_optimization_pipeline,
@@ -54,4 +55,5 @@ __all__ = [
     "offset_paths",
     "scale_paths_to_canvas",
     "join_at_junctions",
+    "split_paths_by_mask",
 ]

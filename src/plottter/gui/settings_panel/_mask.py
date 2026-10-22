@@ -2,78 +2,35 @@
 
 from __future__ import annotations
 
-import math
 from typing import Any
 
 import numpy as np
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QImage, QPixmap
 from PyQt6.QtWidgets import (
+    QApplication,
     QInputDialog,
     QListWidgetItem,
     QMessageBox,
 )
 from PIL import Image as _PilImage
 
+from plottter.processing.split import MASK_THRESHOLD, split_paths_by_mask
+
 
 # Mask resolution — must match canvas_widget._MASK_PX_PER_MM.  One mask
-# pixel is 1 / 5 = 0.2 mm, which sets the achievable clip-boundary precision.
+# pixel is 1 / 5 = 0.2 mm, which sets the precision of a cut at the mask edge.
 _MASK_PX_PER_MM = 5
 
 
-def _clip_paths_to_mask(paths: list, mask) -> list:  # type: ignore[no-untyped-def]
-    """Clip *paths* to the in-mask region (mask value > 0.5).
-
-    Each segment is super-sampled at one-mask-pixel intervals so that the
-    boundary cut happens along the segment itself rather than at the next
-    vertex — see :meth:`_MaskMixin._clip_paths_to_mask` for context.
-
-    Module-level so it can be unit-tested without spinning up the panel.
-    """
-    h, w = mask.shape
-    step_mm = 1.0 / _MASK_PX_PER_MM
-
-    def _in_mask(x_mm: float, y_mm: float) -> bool:
-        px = int(x_mm * _MASK_PX_PER_MM)
-        py = int(y_mm * _MASK_PX_PER_MM)
-        return 0 <= px < w and 0 <= py < h and bool(mask[py, px] > 0.5)
-
-    def _supersample(polyline):
-        """Yield ``(x, y)`` along *polyline* spaced no more than ``step_mm`` apart.
-
-        The first vertex is always emitted; each subsequent segment is
-        subdivided into ``ceil(length / step_mm)`` equal sub-segments so
-        that the endpoint of every sub-segment lands on either the next
-        vertex or a fraction along the way — never overshooting.
-        """
-        if not polyline:
-            return
-        prev = polyline[0]
-        yield prev
-        for nxt in polyline[1:]:
-            dx, dy = nxt[0] - prev[0], nxt[1] - prev[1]
-            seg_len = math.hypot(dx, dy)
-            n = max(1, int(math.ceil(seg_len / step_mm)))
-            for i in range(1, n + 1):
-                t = i / n
-                yield (prev[0] + dx * t, prev[1] + dy * t)
-            prev = nxt
-
-    result: list = []
-    for polyline in paths:
-        if len(polyline) < 2:
-            continue
-        current_seg: list = []
-        for x_mm, y_mm in _supersample(polyline):
-            if _in_mask(x_mm, y_mm):
-                current_seg.append((x_mm, y_mm))
-            else:
-                if len(current_seg) >= 2:
-                    result.append(current_seg)
-                current_seg = []
-        if len(current_seg) >= 2:
-            result.append(current_seg)
-    return result
+def _split_with_busy_cursor(paths, mask):  # type: ignore[no-untyped-def]
+    """split_paths_by_mask on the mask grid, with a wait cursor: a layer
+    of tens of thousands of paths takes a few seconds."""
+    QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+    try:
+        return split_paths_by_mask(paths, mask, _MASK_PX_PER_MM)
+    finally:
+        QApplication.restoreOverrideCursor()
 
 
 class _MaskMixin:
@@ -285,44 +242,34 @@ class _MaskMixin:
             self._canvas_ref.set_mask_tool(tool)
         self._update_mask_control_states()
 
+    def _mask_and_target(self, action: str):  # type: ignore[no-untyped-def]
+        """The painted mask and the target layer for *action*, or None.
+
+        Reports why in the status label (or the status bar, for a locked
+        layer) when there is nothing to work on.
+        """
+        mask = self._canvas_ref.get_mask() if self._canvas_ref is not None else None
+        if mask is None or not (mask > MASK_THRESHOLD).any():
+            self._mask_status_label.setText("No mask painted yet.")
+            return None
+        layer_id = self._mask_target_layer_combo.currentData()
+        layer = self._controller.get_layer(layer_id) if layer_id else None
+        if layer is None:
+            self._mask_status_label.setText("No target layer selected.")
+            return None
+        if self._controller.refuse_if_locked([layer.id], action):
+            return None
+        return mask, layer
+
     def _on_apply_mask(self) -> None:
         """Clip the target layer's paths to the painted mask region."""
-        if self._canvas_ref is None:
+        found = self._mask_and_target("Apply Mask")
+        if found is None:
             return
-        mask = self._canvas_ref.get_mask()
-        if mask is None:
-            self._mask_status_label.setText("No mask painted yet.")
-            return
-
-        idx = self._mask_target_layer_combo.currentIndex()
-        if idx < 0:
-            self._mask_status_label.setText("No target layer selected.")
-            return
-        layer_id = self._mask_target_layer_combo.itemData(idx)
-
-        project = self._controller.current_project
-        layer = next((lyr for lyr in project.layers if lyr.id == layer_id), None)
-        if layer is None:
-            return
-
+        mask, layer = found
         before_count = layer.path_count()
-        new_paths = self._clip_paths_to_mask(layer.paths, mask)
-        self._controller.set_layer_paths(layer_id, new_paths, "Apply Mask")
+        inside, _ = _split_with_busy_cursor(layer.paths, mask)
+        self._controller.set_layer_paths(layer.id, inside, "Apply Mask")
         self._mask_status_label.setText(
-            f"Applied to '{layer.name}': {len(new_paths)} paths (was {before_count})"
+            f"Applied to '{layer.name}': {len(inside)} paths (was {before_count})"
         )
-
-    def _clip_paths_to_mask(self, paths: list, mask) -> list:  # type: ignore[no-untyped-def]
-        """Return paths clipped to the painted mask region (mask value > 0.5).
-
-        Each segment between two consecutive vertices is sampled at roughly
-        one mask-pixel intervals (~0.2 mm) so that the clip splits at the
-        actual mask boundary rather than at the next vertex.  Without this
-        a sparse polyline — e.g. a 2-point hatch fill line — would be
-        evaluated only at its endpoints; if both endpoints fell outside the
-        mask (or both inside an inverted mask), the entire line would be
-        dropped (or kept) even when it crossed the boundary in between.
-
-        Segments shorter than 2 points after clipping are discarded.
-        """
-        return _clip_paths_to_mask(paths, mask)

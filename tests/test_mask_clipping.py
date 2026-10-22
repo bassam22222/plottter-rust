@@ -1,6 +1,7 @@
-"""Tests for the mask-clip routine in :mod:`plottter.gui.settings_panel._mask`.
+"""Tests for Apply to Layer's mask clip: the inside half of
+:func:`plottter.processing.split.split_paths_by_mask`.
 
-The function used to sample only at polyline vertices, which silently
+The clip used to sample only at polyline vertices, which silently
 deleted any 2-point hatch line whose endpoints both fell outside the mask
 even when the segment crossed the masked region.  These tests pin the
 fixed behaviour: clipping happens at the actual mask boundary, not at the
@@ -12,10 +13,13 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from plottter.gui.settings_panel._mask import (
-    _MASK_PX_PER_MM,
-    _clip_paths_to_mask,
-)
+from plottter.gui.settings_panel._mask import _MASK_PX_PER_MM
+from plottter.processing.split import split_paths_by_mask
+
+
+def _clip_paths_to_mask(paths, mask):
+    """What Apply to Layer keeps."""
+    return split_paths_by_mask(paths, mask, _MASK_PX_PER_MM)[0]
 
 
 # Mask grid covering 100 × 100 mm of canvas at 5 px/mm = 500 × 500 px.
