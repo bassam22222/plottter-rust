@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 
-from PyQt6.QtCore import QSettings
+from PyQt6.QtCore import QSettings, QTimer
 from PyQt6.QtWidgets import QFileDialog, QMessageBox
 
 from plottter.models import Layer, Project
@@ -51,6 +51,7 @@ class _FileOpsMixin:
             self.save_last_file_dir(path)
             self._add_recent_project(path)
             self._controller.load_project(project)
+            self._thumbnail_if_stale(path)
         except Exception as exc:
             QMessageBox.critical(self, "Error Opening File", str(exc))
 
@@ -75,10 +76,46 @@ class _FileOpsMixin:
             save_project(self._controller.current_project, path)
             self._current_file = path
             self.save_last_file_dir(path)
+            self._write_thumbnail(path)
             self._add_recent_project(path)
             self._controller.mark_saved()
         except Exception as exc:
             QMessageBox.critical(self, "Error Saving File", str(exc))
+
+    # ------------------------------------------------------------------
+    # Thumbnails (Recent Projects icons)
+    # ------------------------------------------------------------------
+
+    def _write_thumbnail(self, path: str) -> None:
+        """Save the current project's thumbnail for *path* (never raises)."""
+        from plottter.gui.thumbnails import save_thumbnail
+
+        canvas = getattr(self, "_canvas", None)
+        cache = getattr(canvas, "_path_cache", None)
+        # The canvas has usually built every layer's geometry already.
+        layer_paths = (
+            (lambda layer: [chunk.path for chunk in cache.get(layer)])
+            if cache is not None else None
+        )
+        save_thumbnail(self._controller.current_project, path, layer_paths=layer_paths)
+
+    def _thumbnail_if_stale(self, path: str) -> None:
+        """After opening *path*, give it a thumbnail if it has none or an old one.
+
+        Deferred so the canvas paints the project first (building the
+        geometry the thumbnail reuses).
+        """
+        from plottter.gui.thumbnails import thumbnail_is_current
+
+        if thumbnail_is_current(path):
+            return
+
+        def write() -> None:
+            if self._current_file == path:
+                self._write_thumbnail(path)
+                self._rebuild_recent_menu()
+
+        QTimer.singleShot(0, write)
 
     def _on_export_current(self) -> None:
         from plottter.gui.dialogs.export import ExportDialog
@@ -226,6 +263,9 @@ class _FileOpsMixin:
         recent.insert(0, path)
         recent = recent[:10]
         settings.setValue("recent_projects", recent)
+        from plottter.gui.thumbnails import prune_thumbnails
+
+        prune_thumbnails(recent)  # keep only the thumbnails the menu can show
         self._rebuild_recent_menu()
 
     def _open_recent_project(self, path: str) -> None:
@@ -241,12 +281,16 @@ class _FileOpsMixin:
             self.save_last_file_dir(path)
             self._add_recent_project(path)
             self._controller.load_project(project)
+            self._thumbnail_if_stale(path)
         except Exception as exc:
             QMessageBox.critical(self, "Error Opening File", str(exc))
 
     def _clear_recent_projects(self) -> None:
         settings = QSettings("Plottter", "Plottter")
         settings.remove("recent_projects")
+        from plottter.gui.thumbnails import prune_thumbnails
+
+        prune_thumbnails([])
         self._rebuild_recent_menu()
 
     def _prompt_save_if_modified(self) -> bool:

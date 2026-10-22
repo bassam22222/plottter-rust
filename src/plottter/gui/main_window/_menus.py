@@ -2,17 +2,32 @@
 
 from __future__ import annotations
 
+import html
 import os
 
-from PyQt6.QtCore import Qt, QSize
-from PyQt6.QtGui import QAction, QKeySequence
+from PyQt6.QtCore import Qt, QSize, QUrl
+from PyQt6.QtGui import QAction, QIcon, QKeySequence
 from PyQt6.QtWidgets import (
     QFrame,
     QLabel,
     QMessageBox,
+    QProxyStyle,
     QSizePolicy,
+    QStyle,
     QToolBar,
 )
+
+#: Size of the project thumbnails shown as Recent Projects icons.
+RECENT_ICON_PX = 48
+
+
+class _RecentMenuStyle(QProxyStyle):
+    """The app's style, with menu icons big enough to show a thumbnail."""
+
+    def pixelMetric(self, metric, option=None, widget=None):  # noqa: N802 — Qt API
+        if metric == QStyle.PixelMetric.PM_SmallIconSize:
+            return RECENT_ICON_PX
+        return super().pixelMetric(metric, option, widget)
 
 
 class _MenusMixin:
@@ -35,6 +50,9 @@ class _MenusMixin:
         file_menu.addAction(self._act_open)
 
         self._recent_menu = file_menu.addMenu("Recent &Projects")
+        self._recent_menu_style = _RecentMenuStyle()  # setStyle doesn't own it
+        self._recent_menu.setStyle(self._recent_menu_style)
+        self._recent_menu.setToolTipsVisible(True)
         self._rebuild_recent_menu()
 
         file_menu.addSeparator()
@@ -500,10 +518,20 @@ class _MenusMixin:
             act.setEnabled(False)
             self._recent_menu.addAction(act)
             return
+        from plottter.gui.thumbnails import thumbnail_path
+
         for path in recent:
             label = os.path.basename(path)
             act = QAction(label, self)
-            act.setToolTip(path)
+            thumb = thumbnail_path(path)
+            if thumb.is_file():
+                act.setIcon(QIcon(str(thumb)))
+                act.setToolTip(
+                    f'<img src="{QUrl.fromLocalFile(str(thumb)).toString()}"><br>'
+                    f"{html.escape(path)}"
+                )
+            else:
+                act.setToolTip(html.escape(path))
             act.triggered.connect(lambda checked, p=path: self._open_recent_project(p))
             self._recent_menu.addAction(act)
         self._recent_menu.addSeparator()

@@ -30,6 +30,10 @@ import tempfile
 # config root at it guarantees QSettings never sees the real ~/.config.
 _TEST_CONFIG_DIR = tempfile.mkdtemp(prefix="plottter-test-config-")
 os.environ["XDG_CONFIG_HOME"] = _TEST_CONFIG_DIR
+# Project thumbnails (gui/thumbnails.py) go to a throwaway folder too: saving
+# writes them and the Recent Projects list prunes them, which must never touch
+# the developer's real ~/.plottter/thumbnails.
+os.environ["PLOTTTER_THUMBNAIL_DIR"] = os.path.join(_TEST_CONFIG_DIR, "thumbnails")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
