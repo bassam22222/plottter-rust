@@ -377,6 +377,30 @@ Masks can be saved to the project under a name and restored later. This is usefu
 
 Saved masks are persisted in the `.plottter` project file and survive save/reload. Each mask appears with a thumbnail preview.
 
+### Using a mask on an existing layer
+
+Two buttons apply the mask to the lines of the **Target Layer**. Any line that crosses the
+mask edge is cut exactly at the edge:
+
+- **Apply to Layer** keeps only the lines inside the mask and deletes the rest.
+- **Split to New Layer** moves the lines inside the mask to a new layer and leaves the rest
+  where they were. The Set Pen dialog asks for the new layer's pen. The new layer is named
+  "*name* split" and goes directly below the original in the layer panel.
+
+Use **Split to New Layer** to plot sections of a finished one-colour drawing in different
+colours:
+
+1. Choose the layer as the Target Layer.
+2. Outline a section with the **Polygon** or **Pen/Lasso** tool, or select an object with an
+   AI point prompt. You can add several shapes to one mask.
+3. Click **Split to New Layer** and pick the pen.
+4. Click **Clear Mask**, then repeat for the next colour.
+
+Wherever the mask edge crosses a black area, the colour changes along that edge, so trace
+the section borders closely. A piece shorter than 0.5 mm that would end up on the other
+side of the edge stays with the lines around it, so the plotter doesn't put down tiny dots
+in the other colour. Each split is a single undo step. A locked layer can't be split.
+
 ---
 
 ## Generators that produce multiple layers automatically

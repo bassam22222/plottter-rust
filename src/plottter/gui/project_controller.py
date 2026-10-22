@@ -212,12 +212,15 @@ class ProjectController(QObject):
         self.edit_blocked.emit(locked_layer_message(locked, action))
         return True
 
-    def add_layer(self, layer: Layer | None = None) -> Layer:
-        """Add a new layer to the project (undoable)."""
+    def add_layer(self, layer: Layer | None = None, index: int | None = None) -> Layer:
+        """Add a new layer to the project (undoable).
+
+        *index* inserts it at that position in the stack; None appends it.
+        """
         if layer is None:
             layer = Layer(name=f"Layer {len(self._project.layers) + 1}")
         from plottter.gui.commands import AddLayerCommand
-        cmd = AddLayerCommand(self, layer)
+        cmd = AddLayerCommand(self, layer, insert_index=index)
         self._undo_stack.push(cmd)  # push() calls cmd.redo() = _raw_add_layer()
         return layer
 

@@ -38,6 +38,7 @@ A free, open-source desktop application for generating pen-plotter-ready vector 
 - AI-powered mask generation via point prompts, box prompts, or text descriptions (Replicate SAM-2).
 - Per-project mask library for saving and reusing masks.
 - Refinement with feather and grow/shrink controls.
+- **Split to New Layer** moves the lines inside a mask to their own layer and pen, so sections of a one-colour drawing can be plotted in different colours.
 
 ### Export & plotting
 

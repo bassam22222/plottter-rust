@@ -336,6 +336,7 @@ class SettingsPanel(
         self._clear_mask_btn.clicked.connect(self._on_clear_mask)
         self._invert_mask_btn.clicked.connect(self._on_invert_mask)
         self._apply_mask_btn.clicked.connect(self._on_apply_mask)
+        self._split_mask_btn.clicked.connect(self._on_split_mask)
 
         # Saved masks list buttons and double-click
         self._save_mask_btn.clicked.connect(self._on_save_mask)

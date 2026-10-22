@@ -273,3 +273,70 @@ class _MaskMixin:
         self._mask_status_label.setText(
             f"Applied to '{layer.name}': {len(inside)} paths (was {before_count})"
         )
+
+    def _on_split_mask(self) -> None:
+        """Move the target layer's lines inside the mask to a new layer.
+
+        Lines crossing the mask edge are cut there. The new layer goes just
+        below the target, with the pen picked in the Set Pen dialog. The
+        whole split is one undo step.
+        """
+        found = self._mask_and_target("Split Layer")
+        if found is None:
+            return
+        mask, layer = found
+        inside, outside = _split_with_busy_cursor(layer.paths, mask)
+        if not inside:
+            self._mask_status_label.setText(
+                f"The mask doesn't cover any lines of '{layer.name}'."
+            )
+            return
+        if not outside:
+            self._mask_status_label.setText(
+                f"The mask covers all of '{layer.name}', so there is nothing "
+                "to split off. Use Set Pen… on the layer to change its colour."
+            )
+            return
+
+        from plottter.gui.dialogs.pen_dialog import PenDialog
+
+        default_width = (
+            self._canvas_ref.get_preview_pen_width_mm()
+            if self._canvas_ref is not None else 0.3
+        )
+        dlg = PenDialog(layer.color, layer.pen_width_mm, default_width, parent=self)
+        dlg.setWindowTitle("Pen for the Split-off Lines")
+        if dlg.exec() != PenDialog.DialogCode.Accepted:
+            return
+
+        from plottter.models import Layer
+
+        new_layer = Layer(
+            name=self._split_layer_name(layer.name),
+            color=dlg.get_color(),
+            paths=inside,
+            opacity=layer.opacity,
+            pen_width_mm=dlg.get_width_mm(),
+        )
+        index = self._controller.current_project.layers.index(layer) + 1
+        stack = self._controller.undo_stack
+        stack.beginMacro(f"Split Layer '{layer.name}'")
+        try:
+            self._controller.set_layer_paths(layer.id, outside, "Split Layer")
+            self._controller.add_layer(new_layer, index=index)
+        finally:
+            stack.endMacro()
+        self._mask_status_label.setText(
+            f"Moved {len(inside)} paths from '{layer.name}' to "
+            f"'{new_layer.name}'. Clear the mask to outline the next section."
+        )
+
+    def _split_layer_name(self, name: str) -> str:
+        """Name for the split-off layer: "<name> split", numbered if taken."""
+        taken = {lyr.name for lyr in self._controller.current_project.layers}
+        candidate = f"{name} split"
+        n = 2
+        while candidate in taken:
+            candidate = f"{name} split {n}"
+            n += 1
+        return candidate

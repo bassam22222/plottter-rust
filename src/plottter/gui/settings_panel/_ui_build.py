@@ -767,11 +767,26 @@ class _UIBuildMixin:
         mask_btn_layout.setContentsMargins(0, 0, 0, 0)
         self._clear_mask_btn = QPushButton("Clear Mask")
         self._invert_mask_btn = QPushButton("Invert Mask")
-        self._apply_mask_btn = QPushButton("Apply to Layer")
         mask_btn_layout.addWidget(self._clear_mask_btn)
         mask_btn_layout.addWidget(self._invert_mask_btn)
-        mask_btn_layout.addWidget(self._apply_mask_btn)
         mask_form.addRow(mask_btn_row)
+
+        layer_btn_row = QWidget()
+        layer_btn_layout = QHBoxLayout(layer_btn_row)
+        layer_btn_layout.setContentsMargins(0, 0, 0, 0)
+        self._apply_mask_btn = QPushButton("Apply to Layer")
+        self._apply_mask_btn.setToolTip(
+            "Keep only the target layer's lines inside the mask; "
+            "lines crossing the edge are cut there."
+        )
+        self._split_mask_btn = QPushButton("Split to New Layer")
+        self._split_mask_btn.setToolTip(
+            "Move the target layer's lines inside the mask to a new layer "
+            "with its own pen; lines crossing the edge are cut there."
+        )
+        layer_btn_layout.addWidget(self._apply_mask_btn)
+        layer_btn_layout.addWidget(self._split_mask_btn)
+        mask_form.addRow(layer_btn_row)
 
         self._mask_status_label = QLabel("No mask painted yet.")
         self._mask_status_label.setWordWrap(True)
