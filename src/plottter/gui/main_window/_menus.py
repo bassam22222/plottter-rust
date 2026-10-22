@@ -444,7 +444,7 @@ class _MenusMixin:
         # Path count (e.g. "Paths: 1,234")
         self._status_paths = _make_label(130)
 
-        # Pen travel distances and efficiency (e.g. "Draw: 1,234 mm  Travel: 567 mm  Eff: 69%")
+        # Distances, efficiency and plot time (e.g. "Draw: 412 m  Travel: 38 m  Eff: 92%  Plot: ~2 h 23 min")
         self._status_travel = _make_label(320)
 
         # Cursor position in mm (e.g. "123.4, 456.7 mm")

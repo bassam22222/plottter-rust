@@ -592,6 +592,8 @@ class _ProcessingOpsMixin:
         dlg.plot_started.connect(lambda: self.statusBar().showMessage("Plotting…"))
         dlg.plot_finished.connect(lambda: self.statusBar().showMessage("Plot complete."))
         dlg.exec()
+        # The dialog remembers speed/pen changes; re-estimate with them.
+        self._layer_stats.refresh_settings()
 
     def _run_remote_optimization(
         self,

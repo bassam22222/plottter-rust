@@ -221,10 +221,10 @@ def test_apply_pen_is_one_undo_step(qapp):
 
 
 def test_layer_row_shows_pen_width():
-    from plottter.gui.layer_panel import _count_text
+    from plottter.gui.layer_panel import _pen_text
 
-    assert _count_text(12, None) == "[12]"
-    assert _count_text(12, 0.7) == "[12] 0.7 mm"
+    assert _pen_text(None) == ""
+    assert _pen_text(0.7) == "0.7 mm"
 
 
 # ----------------------------------------------------------------------

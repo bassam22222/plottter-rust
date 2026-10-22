@@ -76,8 +76,8 @@ class TestSelectedLayerTextContrast:
         expected_color = pal.color(QPalette.ColorRole.Window).name()
         assert expected_color in item._name_edit.styleSheet()
 
-    def test_count_label_uses_highlighted_text_when_active(self, qapp):
-        """_count_label stylesheet uses HighlightedText color when active."""
+    def test_stats_label_uses_highlighted_text_when_active(self, qapp):
+        """_stats_label stylesheet uses HighlightedText color when active."""
         from PyQt6.QtGui import QPalette
 
         ctrl = _make_controller()
@@ -86,7 +86,7 @@ class TestSelectedLayerTextContrast:
 
         pal = item.palette()
         expected_color = pal.color(QPalette.ColorRole.HighlightedText).name()
-        assert expected_color in item._count_label.styleSheet()
+        assert expected_color in item._stats_label.styleSheet()
 
     def test_opacity_label_uses_highlighted_text_when_active(self, qapp):
         """_opacity_label stylesheet uses HighlightedText color when active."""
@@ -119,8 +119,8 @@ class TestDeselectedLayerTextColor:
         expected_color = pal.color(QPalette.ColorRole.WindowText).name()
         assert expected_color in item._name_edit.styleSheet()
 
-    def test_count_label_uses_placeholder_text_when_deselected(self, qapp):
-        """_count_label stylesheet uses PlaceholderText color when deselected."""
+    def test_stats_label_uses_placeholder_text_when_deselected(self, qapp):
+        """_stats_label stylesheet uses PlaceholderText color when deselected."""
         from PyQt6.QtGui import QPalette
 
         ctrl = _make_controller()
@@ -129,7 +129,7 @@ class TestDeselectedLayerTextColor:
 
         pal = item.palette()
         expected_color = pal.color(QPalette.ColorRole.PlaceholderText).name()
-        assert expected_color in item._count_label.styleSheet()
+        assert expected_color in item._stats_label.styleSheet()
 
     def test_opacity_label_uses_placeholder_text_when_deselected(self, qapp):
         """_opacity_label stylesheet uses PlaceholderText color when deselected."""
@@ -183,7 +183,7 @@ class TestSwitchingSelection:
         expected_name_color = pal.color(QPalette.ColorRole.Window).name()
         expected_label_color = pal.color(QPalette.ColorRole.Window).lighter(130).name()
         assert expected_name_color in item2._name_edit.styleSheet()
-        assert expected_label_color in item2._count_label.styleSheet()
+        assert expected_label_color in item2._stats_label.styleSheet()
         assert expected_label_color in item2._opacity_label.styleSheet()
 
     def test_previously_selected_item_reverts_to_normal(self, qapp):
@@ -203,8 +203,8 @@ class TestSwitchingSelection:
         window_text_color = pal.color(QPalette.ColorRole.WindowText).name()
         assert window_text_color in item1._name_edit.styleSheet()
 
-    def test_count_label_reverts_for_deselected_item(self, qapp):
-        """After deselection, _count_label reverts to PlaceholderText color."""
+    def test_stats_label_reverts_for_deselected_item(self, qapp):
+        """After deselection, _stats_label reverts to PlaceholderText color."""
         from PyQt6.QtGui import QPalette
 
         ctrl = _make_controller()
@@ -217,7 +217,7 @@ class TestSwitchingSelection:
 
         pal = item1.palette()
         placeholder_color = pal.color(QPalette.ColorRole.PlaceholderText).name()
-        assert placeholder_color in item1._count_label.styleSheet()
+        assert placeholder_color in item1._stats_label.styleSheet()
         assert placeholder_color in item1._opacity_label.styleSheet()
 
     def test_opacity_label_reverts_for_deselected_item(self, qapp):

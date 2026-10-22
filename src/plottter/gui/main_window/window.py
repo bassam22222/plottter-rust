@@ -16,6 +16,7 @@ from plottter.gui.animation_bar import AnimationBar
 from plottter.gui.canvas_widget import CanvasWidget
 from plottter.gui.widgets.ruler import RulerCorner, RulerWidget
 from plottter.gui.layer_panel import LayerPanel
+from plottter.gui.layer_stats import LayerStatsService, format_distance
 from plottter.gui.mode_panel import ModePanel
 from plottter.gui.project_controller import ProjectController
 from plottter.gui.settings_panel import SettingsPanel
@@ -60,6 +61,10 @@ class MainWindow(
     # ------------------------------------------------------------------
 
     def _build_ui(self) -> None:
+        # Per-layer stats + plot-time estimates, computed in the background
+        # and shared by the layer rows and the status bar.
+        self._layer_stats = LayerStatsService(self._controller, self)
+
         splitter = self._splitter = QSplitter(Qt.Orientation.Horizontal)
 
         # Left panel: mode + layer
@@ -72,7 +77,7 @@ class MainWindow(
         self._mode_panel = ModePanel()
         left_layout.addWidget(self._mode_panel)
 
-        self._layer_panel = LayerPanel(self._controller)
+        self._layer_panel = LayerPanel(self._controller, stats_service=self._layer_stats)
         left_layout.addWidget(self._layer_panel, stretch=1)
 
         splitter.addWidget(left_panel)
@@ -139,6 +144,8 @@ class MainWindow(
         c.layer_added.connect(self._update_status_bar)
         c.layer_removed.connect(self._update_status_bar)
         c.layer_changed.connect(self._update_status_bar)
+        self._layer_stats.stats_changed.connect(self._update_status_bar)
+        self._layer_stats.all_stats_changed.connect(self._update_status_bar)
         c.modified_changed.connect(self._update_title)
         c.edit_blocked.connect(lambda msg: self.statusBar().showMessage(msg, 6000))
 
@@ -239,54 +246,32 @@ class MainWindow(
             f"  {canvas.width_mm:.0f} \u00d7 {canvas.height_mm:.0f} mm ({preset})  "
         )
 
-        total_paths = self._calculate_pen_lifts()
+        visible = [layer for layer in project.layers if layer.visible]
+        total_paths = sum(layer.path_count() for layer in visible)
         self._status_paths.setText(f"  Paths: {total_paths:,}  ")
 
-        pen_down = self._calculate_pen_down()
-        pen_up = self._calculate_travel()
+        # Distances and time come from the stats service's cache, so this
+        # stays cheap however big the drawing is. Each layer counts as its
+        # own plot from home (one pen per plot).
+        stats = [self._layer_stats.stats(layer.id) for layer in visible if layer.paths]
+        if any(st is None for st in stats):
+            self._status_travel.setText("  Draw: …  Travel: …  Plot: …  ")
+            return
+        pen_down = sum(st.draw_mm for st in stats)
+        pen_up = sum(st.travel_mm for st in stats)
+        seconds = sum(st.seconds for st in stats)
         total_dist = pen_down + pen_up
         efficiency = (pen_down / total_dist * 100) if total_dist > 0 else 0.0
+        from plottter.export.plot_estimate import format_duration
+
         self._status_travel.setText(
-            f"  Draw: {pen_down:,.0f} mm  Travel: {pen_up:,.0f} mm  Eff: {efficiency:.0f}%  "
+            f"  Draw: {format_distance(pen_down)}  Travel: {format_distance(pen_up)}"
+            f"  Eff: {efficiency:.0f}%  Plot: ~{format_duration(seconds)}  "
         )
-
-    def _calculate_pen_down(self) -> float:
-        """Total pen-down (drawing) distance across all visible layers."""
-        project = self._controller.current_project
-        total = 0.0
-        for layer in project.layers:
-            if not layer.visible:
-                continue
-            for polyline in layer.paths:
-                for i in range(len(polyline) - 1):
-                    dx = polyline[i + 1][0] - polyline[i][0]
-                    dy = polyline[i + 1][1] - polyline[i][1]
-                    total += (dx * dx + dy * dy) ** 0.5
-        return total
-
-    def _calculate_travel(self) -> float:
-        """Total pen-up (travel) distance between paths across all visible layers."""
-        project = self._controller.current_project
-        total = 0.0
-        last_end: tuple[float, float] | None = None
-        for layer in project.layers:
-            if not layer.visible:
-                continue
-            for polyline in layer.paths:
-                if not polyline:
-                    continue
-                if last_end is not None:
-                    dx = polyline[0][0] - last_end[0]
-                    dy = polyline[0][1] - last_end[1]
-                    total += (dx * dx + dy * dy) ** 0.5
-                last_end = polyline[-1]
-        return total
-
-    def _calculate_pen_lifts(self) -> int:
-        """Number of pen lifts (= number of paths across all visible layers)."""
-        project = self._controller.current_project
-        return sum(
-            layer.path_count() for layer in project.layers if layer.visible
+        self._status_travel.setToolTip(
+            "Visible layers: pen-down drawing, pen-up travel, the share of\n"
+            "movement that draws, and the estimated plot time at the AxiDraw\n"
+            "dialog's speed settings (each layer plotted on its own from home)."
         )
 
     # ------------------------------------------------------------------

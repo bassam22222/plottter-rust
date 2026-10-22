@@ -22,12 +22,13 @@ from PyQt6.QtWidgets import (
 )
 
 from plottter.gui.dialogs.export import ExportDialog
+from plottter.gui.layer_stats import LayerStatsService, stats_line, stats_tooltip
 from plottter.gui.project_controller import ProjectController
 
 
-def _count_text(path_count: int, pen_width_mm: float | None) -> str:
-    """Row badge: path count, plus the pen width when the layer has one."""
-    return f"[{path_count}] {pen_width_mm:g} mm" if pen_width_mm else f"[{path_count}]"
+def _pen_text(pen_width_mm: float | None) -> str:
+    """Row badge: the layer's pen width, or nothing when it has none."""
+    return f"{pen_width_mm:g} mm" if pen_width_mm else ""
 
 
 def _color_swatch_icon(hex_color: str, size: int = 16) -> QIcon:
@@ -51,10 +52,13 @@ class _LayerItem(QWidget):
         opacity: float = 1.0,
         parent: QWidget | None = None,
         pen_width_mm: float | None = None,
+        stats_service: LayerStatsService | None = None,
     ) -> None:
         super().__init__(parent)
         self.layer_id = layer_id
         self._controller = controller
+        self._stats_service = stats_service
+        self._path_count = path_count
         self._edit_original_name = ""
         self._editing = False  # explicit flag — more reliable than Qt isVisible()
         self._setup_ui(layer_name, layer_color, visible, locked, path_count, opacity, pen_width_mm)
@@ -63,9 +67,13 @@ class _LayerItem(QWidget):
         self, name: str, color: str, visible: bool, locked: bool, path_count: int,
         opacity: float = 1.0, pen_width_mm: float | None = None,
     ) -> None:
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(4, 2, 4, 2)
+        rows = QVBoxLayout(self)
+        rows.setContentsMargins(4, 2, 4, 2)
+        rows.setSpacing(0)
+        layout = QHBoxLayout()
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
+        rows.addLayout(layout)
 
         # Color swatch
         self._color_btn = QPushButton()
@@ -106,11 +114,12 @@ class _LayerItem(QWidget):
         self._name_edit.hide()
         layout.addWidget(self._name_edit, stretch=1)
 
-        # Path count badge
-        self._count_label = QLabel(_count_text(path_count, pen_width_mm))
-        self._count_label.setToolTip("Paths in this layer, and its pen width when set")
-        self._count_label.setStyleSheet("color: palette(placeholderText); font-size: 10px;")
-        layout.addWidget(self._count_label)
+        # Pen width badge (empty when the layer has no pen width of its own)
+        self._pen_label = QLabel(_pen_text(pen_width_mm))
+        self._pen_label.setToolTip("Line width of this layer's pen (right-click → Set Pen…)")
+        self._pen_label.setStyleSheet("color: palette(placeholderText); font-size: 10px;")
+        self._pen_label.setVisible(bool(pen_width_mm))
+        layout.addWidget(self._pen_label)
 
         # Visibility toggle
         self._vis_btn = QPushButton("👁" if visible else "◻")
@@ -146,6 +155,16 @@ class _LayerItem(QWidget):
         self._opacity_label.setFixedWidth(34)
         self._opacity_label.setStyleSheet("color: palette(placeholderText); font-size: 10px;")
         layout.addWidget(self._opacity_label)
+
+        # Second line, under the name: paths · drawing distance · plot time.
+        stats_row = QHBoxLayout()
+        stats_row.setContentsMargins(0, 0, 0, 0)
+        stats_row.addSpacing(self._color_btn.width() + layout.spacing())
+        self._stats_label = QLabel()
+        self._stats_label.setStyleSheet("color: palette(placeholderText); font-size: 10px;")
+        stats_row.addWidget(self._stats_label, stretch=1)
+        rows.addLayout(stats_row)
+        self.refresh_stats()
 
         self._visible = visible
         self._locked = locked
@@ -270,12 +289,29 @@ class _LayerItem(QWidget):
         self._vis_btn.setText("👁" if visible else "◻")
         self._locked = locked
         self._lock_btn.setText("🔒" if locked else "🔓")
-        self._count_label.setText(_count_text(path_count, pen_width_mm))
+        self._pen_label.setText(_pen_text(pen_width_mm))
+        self._pen_label.setVisible(bool(pen_width_mm))
+        self._path_count = path_count
+        self.refresh_stats()
         slider_val = round(opacity * 100)
         self._opacity_slider.blockSignals(True)
         self._opacity_slider.setValue(slider_val)
         self._opacity_slider.blockSignals(False)
         self._opacity_label.setText(f"{slider_val}%")
+
+    def refresh_stats(self) -> None:
+        """Redraw the second line from the stats service's latest numbers."""
+        service = self._stats_service
+        if service is None:
+            text = stats_line(self._path_count, None)
+            self._stats_label.setText(text.removesuffix(" · …"))
+            self._stats_label.setToolTip("")
+            return
+        stats = service.stats(self.layer_id)
+        if stats is not None and stats.paths != self._path_count:
+            stats = None  # the paths changed; new numbers are on their way
+        self._stats_label.setText(stats_line(self._path_count, stats))
+        self._stats_label.setToolTip(stats_tooltip(stats, service.settings()))
 
     def set_selected(self, active: bool, in_selection: bool = False) -> None:
         """Adjust text colors and background for three visual states.
@@ -312,7 +348,8 @@ class _LayerItem(QWidget):
         # _name_edit retains its own contrasting style — it's only shown during
         # rename and always reads against palette(base).
         self._name_label.setStyleSheet(f"QLabel {{ color: {text_color}; }}")
-        self._count_label.setStyleSheet(f"color: {count_color}; font-size: 10px;")
+        self._pen_label.setStyleSheet(f"color: {count_color}; font-size: 10px;")
+        self._stats_label.setStyleSheet(f"color: {count_color}; font-size: 10px;")
         self._opacity_label.setStyleSheet(f"color: {count_color}; font-size: 10px;")
 
         # Apply subtle tint for in_selection state
@@ -331,9 +368,15 @@ class LayerPanel(QWidget):
 
     pre_duplicate = pyqtSignal()
 
-    def __init__(self, controller: ProjectController, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        controller: ProjectController,
+        parent: QWidget | None = None,
+        stats_service: LayerStatsService | None = None,
+    ) -> None:
         super().__init__(parent)
         self._controller = controller
+        self._stats_service = stats_service
         self._setup_ui()
         self._connect_signals()
         self._rebuild_list()
@@ -401,6 +444,9 @@ class LayerPanel(QWidget):
         c.paths_changed.connect(self._on_paths_changed)
         self._list.currentItemChanged.connect(self._on_current_item_changed)
         self._list.itemSelectionChanged.connect(self._update_selection_visuals)
+        if self._stats_service is not None:
+            self._stats_service.stats_changed.connect(self._on_stats_changed)
+            self._stats_service.all_stats_changed.connect(self._on_all_stats_changed)
 
     def _rebuild_list(self, *_args) -> None:  # type: ignore[no-untyped-def]
         self._list.clear()
@@ -410,6 +456,7 @@ class LayerPanel(QWidget):
                 layer.id, layer.name, layer.color, layer.visible,
                 layer.locked, layer.path_count(), self._controller,
                 opacity=layer.opacity, pen_width_mm=layer.pen_width_mm,
+                stats_service=self._stats_service,
             )
             item.setSizeHint(widget.sizeHint())
             item.setData(Qt.ItemDataRole.UserRole, layer.id)
@@ -453,6 +500,25 @@ class LayerPanel(QWidget):
 
     def _on_paths_changed(self, layer_id: str) -> None:
         self._on_layer_changed(layer_id)
+
+    def _row_widget(self, layer_id: str) -> "_LayerItem | None":
+        for i in range(self._list.count()):
+            item = self._list.item(i)
+            if item and item.data(Qt.ItemDataRole.UserRole) == layer_id:
+                widget = self._list.itemWidget(item)
+                return widget if isinstance(widget, _LayerItem) else None
+        return None
+
+    def _on_stats_changed(self, layer_id: str) -> None:
+        widget = self._row_widget(layer_id)
+        if widget is not None:
+            widget.refresh_stats()
+
+    def _on_all_stats_changed(self) -> None:
+        for i in range(self._list.count()):
+            widget = self._list.itemWidget(self._list.item(i))
+            if isinstance(widget, _LayerItem):
+                widget.refresh_stats()
 
     def _on_current_item_changed(self, current, _previous) -> None:  # type: ignore[no-untyped-def]
         """Notify the controller when the active (most recently clicked) layer changes."""
