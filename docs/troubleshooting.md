@@ -75,7 +75,7 @@ pip install opencv-python
 1. **Wrong target layer** — Check the **Target Layer** dropdown in the Settings Panel. If it
    points to a hidden or locked layer, paths are added but not shown. Toggle layer visibility.
 
-2. **All paths outside canvas bounds** — Open the Layer Panel and check the path count badge.
+2. **All paths outside canvas bounds** — Open the Layer Panel and check the path count under the layer's name.
    If it shows > 0 but nothing is visible, run **Tools › Clip to Canvas** to see if paths
    exist outside the drawing area.
 
@@ -190,7 +190,7 @@ nothing.
 
 **Cause:** The exported layer has no paths, or all paths have fewer than 2 points.
 
-**Fix:** Check the path count badge in the Layer Panel. Run the generator again if needed,
+**Fix:** Check the path count under the layer's name in the Layer Panel. Run the generator again if needed,
 then export.
 
 ---

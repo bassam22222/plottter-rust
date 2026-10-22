@@ -86,7 +86,7 @@ and choose **Set Pen…**: pick a palette, click one of its colours, and the lay
 colour and — when the palette records one — the set's pen width (the PaperMate InkJoy 30
 palette is 0.7 mm). You can also choose a custom colour and type any width, or tick **Use
 default** to clear it. Colour and width change together as one undo step. The layer's row
-then shows the width after its path count, e.g. `[1204] 0.7 mm`.
+then shows the width next to its name, e.g. `0.7 mm`.
 
 A layer's pen width is used for:
 
@@ -136,7 +136,7 @@ contains copies of all paths. This is useful for:
 - **Hidden** layers (`eye` toggled off) are excluded from all exports
 - **Locked** layers cannot have paths added, removed, or optimized — useful for reference layers
 
-The status bar path count and travel metrics count only visible, unlocked layers.
+The status bar's paths, distances and plot time count only visible layers (locked ones included).
 
 ---
 

@@ -78,7 +78,7 @@ The application window appears with:
 - **Center** — Interactive canvas (white paper on grey background)
 - **Right panel** — Generator parameters and Generate button
 - **Bottom** — Layer panel with controls
-- **Status bar** — Canvas size, path count, and cursor coordinates
+- **Status bar** — Canvas size, path count, drawing/travel distance, estimated plot time, and cursor coordinates
 
 ---
 
@@ -146,7 +146,9 @@ Projects are saved in Plottter's own `.plottter` format (JSON, gzip-compressed f
 - **Save As** — `Ctrl+Shift+S`
 - **Open** — `Ctrl+O`
 
-The **File › Recent Projects** submenu lists your last 10 projects for quick access.
+The **File › Recent Projects** submenu lists your last 10 projects for quick access, each
+with a thumbnail of its drawing (made when you save or open the project; hover an entry
+for a larger one).
 
 ---
 

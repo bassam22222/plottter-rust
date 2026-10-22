@@ -27,6 +27,7 @@ A free, open-source desktop application for generating pen-plotter-ready vector 
 ### Layers & color separation
 
 - Per-layer pen colors, opacity, and **pen widths**, drag reorder, and visibility/lock controls. **Set Pen…** picks a pen from a palette; the canvas draws and SVG export strokes each layer at its pen's width.
+- Every layer shows its path count, drawing distance and **estimated plot time** (at your AxiDraw speed settings); the status bar totals the visible layers.
 - Color separation: K-Means, Luminance, RGB, CMYK, AI Layer Separation, and **Custom Palette** (perceptually-correct Lab-space matching with Floyd-Steinberg / ordered / Atkinson dithering). **Edge cleanup** (K-Means and Custom Palette) keeps the soft edges between colours from leaving outline slivers and specks on other layers; each separated layer's mask can be previewed on the canvas.
 - Built-in pen palettes — Basic 6, Copic 12, Sakura Metallic 5, Grayscale 5, RYBK 4 (traditional painter primaries), CMYKOG 6 (Hexachrome-style extended gamut), Risograph 6, Stabilo Point 88 (20), Sakura Micron 8, Earth Tones 6, Pastel 6, Neon 5, Skin Tones 6, PaperMate InkJoy 30, BETEM 22 Acrylic — plus a palette editor for saving your own (with an optional pen width). Saved palettes work in Custom Palette separation and in the Pixel Art, Pointillist, and CRT TV generators.
 - **Fill Closed Paths…** fills any layer's closed shapes (solid, hatching, cross-hatch, or concentric); **Trim Under Layers…** removes the parts of a layer that other layers draw over, keeping a gap sized to both pens so inks don't overlap.
@@ -46,7 +47,7 @@ A free, open-source desktop application for generating pen-plotter-ready vector 
 - **HPGL** — vintage plotters.
 - **G-code** — CNC/servo.
 - **Mural** — wall-mounted plotters.
-- **AxiDraw** — direct USB control, with a live plot-time estimate. While a plot is paused, or stopped for a pen swap between layers, you can raise/lower the pen, release the motors, and return home; Resume (or Continue, at a pen swap) picks up where it stopped.
+- **AxiDraw** — direct USB control, with a live plot-time estimate and remembered speed/pen settings. While a plot is paused, or stopped for a pen swap between layers, you can raise/lower the pen, release the motors, and return home; Resume (or Continue, at a pen swap) picks up where it stopped.
 - **Wireless plotting** — offload jobs over the network to a Raspberry Pi running the companion `plottter-daemon`. The device owns the plot, so your computer is free during long runs and the plotter can live in another room.
 
 ### Post-processing

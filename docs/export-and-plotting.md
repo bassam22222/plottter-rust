@@ -254,10 +254,13 @@ Connect your AxiDraw via USB and power it on.
 | Travel speed | 1–100% | 75% | Pen-up movement speed |
 | Pen-down position | 0–100% | 40% | Servo position when drawing |
 | Pen-up position | 0–100% | 60% | Servo position when travelling |
-| Delay after pen-down | 0–2000 ms | 0 | Wait after lowering pen |
+| Delay after pen-down | 0–2000 ms | 125 ms | Wait after lowering pen |
 | Delay after pen-up | 0–2000 ms | 0 | Wait after raising pen |
 | Constant speed | checkbox | off | Disable acceleration (better for certain media) |
 | Preview mode | checkbox | off | Simulate without device (useful for testing) |
+
+The speed, pen position, delay and constant-speed settings are remembered between
+sessions. The layer panel's plot-time estimates use them too.
 
 **Preview mode** runs the full plot job without sending any commands to the device.
 It is enabled automatically if pyaxidraw is not installed.
@@ -335,6 +338,11 @@ typical drawings the two agree within a few percent.
 If the simulation reports that part of the plot lies outside the selected model's
 physical range, a ⚠ line appears: the plot would be clipped, so check **Model** and
 **Plot bed size** before plotting.
+
+Every layer row in the layer panel also shows an estimate for that layer alone (from
+home and back), using the same model, and the status bar adds up the visible layers.
+They update when a layer's paths change and when you close this dialog after changing
+its settings.
 
 ### Plot scope
 

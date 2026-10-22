@@ -121,6 +121,7 @@ The status bar (and the optimization result dialog after **Optimize**) shows:
 | **Pen-up distance** | Total pen travel distance (mm) |
 | **Travel efficiency %** | `pen_down / (pen_down + pen_up) × 100` |
 | **Pen lift count** | Number of times the pen lifts off the paper |
+| **Plot time** | Status bar only: estimated time to plot the visible layers (see [Estimated plot time](export-and-plotting.md#estimated-plot-time)) |
 
 A well-optimized plot has efficiency > 70–80%. Raw (unoptimized) image generator output
 often starts at 30–50%.

@@ -17,7 +17,7 @@ and understand how the panels work together.
 │  Layer Panel  │                                │                       │
 │  (left bottom)│                                │                       │
 ├───────────────┴────────────────────────────────┴───────────────────────┤
-│  Status bar: dimensions │ path count │ travel distance │ cursor pos    │
+│  Status bar: dimensions │ paths │ distances + plot time │ cursor pos  │
 └────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -177,9 +177,15 @@ Each row shows:
 - **Name** — double-click to rename inline
 - **Eye icon / checkbox** — toggle layer visibility
 - **Lock icon / checkbox** — when locked, the layer cannot be edited
-- **Path count badge** — number of polylines in the layer
+- **Pen width badge** — the layer's pen width (e.g. `0.7 mm`), shown only when it has one
 - **Opacity slider** — drag to set the layer's opacity from 0–100% (canvas preview only; undoable)
 - **Opacity label** — displays the current percentage next to the slider
+- **Stats line** (under the name) — paths, drawing distance and estimated plot time, e.g.
+  `22,323 paths · 71 m · ~3 h 10 min`. Hover it for the breakdown: drawing and travel
+  distance, pen lifts, points, and how the time splits between drawing, travel and pen
+  up/down. The time assumes the layer is plotted on its own from home at the speed and
+  pen settings last used in **Plot with AxiDraw…**. The line shows `…` for a moment
+  while a changed layer is re-measured.
 
 Drag rows to reorder layers. The order affects export (layer 01 is exported first) and the
 animation playback sequence.
@@ -220,8 +226,8 @@ The status bar at the bottom of the window shows:
 | Section | Description |
 |---------|-------------|
 | Canvas dimensions | e.g. `210 × 297 mm (A4)` |
-| Total paths | Number of polylines across all visible layers |
-| Estimated travel | Total pen-down distance in mm |
+| Paths | Number of polylines across all visible layers |
+| Draw / Travel / Eff / Plot | Pen-down and pen-up distance, the share of movement that draws, and the estimated plot time — totals of the visible layers' stats lines (each layer plotted on its own from home) |
 | Cursor position | Current mouse position in mm (updates as you move over the canvas) |
 
 ---
@@ -236,7 +242,7 @@ The status bar at the bottom of the window shows:
 | Open | `Ctrl+O` | Open a `.plottter` file |
 | Save | `Ctrl+S` | Save the current project |
 | Save As | `Ctrl+Shift+S` | Save to a new path |
-| Recent Projects | — | Submenu of last 10 projects |
+| Recent Projects | — | Submenu of last 10 projects, each with a thumbnail of its drawing |
 | Export Current Layer | `Ctrl+E` | Export the active layer |
 | Export All Layers | `Ctrl+Shift+E` | Export all visible layers |
 | Quit | `Ctrl+Q` | Exit (prompts if unsaved) |
