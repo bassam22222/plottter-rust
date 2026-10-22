@@ -664,13 +664,64 @@ class TestPlotSvgStringOutcome:
 # AxiDrawDialog: default settings
 # ---------------------------------------------------------------------------
 
+def _forget_plot_settings() -> None:
+    """Drop remembered speed/pen settings (the test sandbox is session-wide)."""
+    from PyQt6.QtCore import QSettings
+    from plottter.gui.dialogs.axidraw_dialog import PLOT_SETTINGS_DEFAULTS
+
+    settings = QSettings("Plottter", "Plottter")
+    for key in PLOT_SETTINGS_DEFAULTS:
+        settings.remove(f"axidraw/{key}")
+
+
 class TestAxiDrawDefaults:
     def test_pen_down_delay_defaults_to_settle_time(self, qtbot):
         """A short pen-down delay avoids stroke-start skipping out of the box."""
         from plottter.gui.dialogs.axidraw_dialog import AxiDrawDialog
 
+        _forget_plot_settings()
         proj = _make_project(n_layers=1)
         dlg = AxiDrawDialog(proj, active_layer_id=proj.layers[0].id)
         qtbot.addWidget(dlg)
         assert dlg._pen_delay_down.value() == 125
         assert dlg._build_settings()["pen_delay_down"] == 125
+
+
+class TestAxiDrawRemembersPlotSettings:
+    def test_speed_and_pen_settings_survive_reopening(self, qtbot):
+        from plottter.gui.dialogs.axidraw_dialog import AxiDrawDialog, load_plot_settings
+
+        _forget_plot_settings()
+        proj = _make_project(n_layers=1)
+        dlg = AxiDrawDialog(proj, active_layer_id=proj.layers[0].id)
+        qtbot.addWidget(dlg)
+        dlg._speed_pendown.setValue(18)
+        dlg._speed_penup.setValue(90)
+        dlg._pen_pos_down.setValue(33)
+        dlg._pen_pos_up.setValue(71)
+        dlg._pen_delay_down.setValue(200)
+        dlg._pen_delay_up.setValue(15)
+        dlg._const_speed.setChecked(True)
+
+        again = AxiDrawDialog(proj, active_layer_id=proj.layers[0].id)
+        qtbot.addWidget(again)
+        got = again._build_settings()
+        assert (got["speed_pendown"], got["speed_penup"]) == (18, 90)
+        assert (got["pen_pos_down"], got["pen_pos_up"]) == (33, 71)
+        assert (got["pen_delay_down"], got["pen_delay_up"]) == (200, 15)
+        assert got["const_speed"] is True
+        assert load_plot_settings() == {
+            "speed_pendown": 18, "speed_penup": 90, "pen_pos_down": 33,
+            "pen_pos_up": 71, "pen_delay_down": 200, "pen_delay_up": 15,
+            "const_speed": True,
+        }
+        _forget_plot_settings()
+
+    def test_fresh_install_uses_the_defaults(self):
+        from plottter.gui.dialogs.axidraw_dialog import (
+            PLOT_SETTINGS_DEFAULTS,
+            load_plot_settings,
+        )
+
+        _forget_plot_settings()
+        assert load_plot_settings() == PLOT_SETTINGS_DEFAULTS

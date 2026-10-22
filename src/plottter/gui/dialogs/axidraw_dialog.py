@@ -287,6 +287,43 @@ def _make_color_swatch(color_hex: str, size: int = 48) -> QPixmap:
 
 
 # ---------------------------------------------------------------------------
+# Remembered speed and pen settings
+# ---------------------------------------------------------------------------
+
+#: Speed and pen settings the dialog remembers between sessions, with the
+#: values a fresh install starts from.  The layer panel's plot-time estimates
+#: read the same values, so they match what the dialog would plot with.
+PLOT_SETTINGS_DEFAULTS: dict[str, int | bool] = {
+    "speed_pendown": 25,
+    "speed_penup": 75,
+    "pen_pos_down": 40,
+    "pen_pos_up": 60,
+    "pen_delay_down": 125,
+    "pen_delay_up": 0,
+    "const_speed": False,
+}
+_PLOT_SETTINGS_GROUP = "axidraw"
+
+
+def load_plot_settings() -> dict[str, int | bool]:
+    """The remembered speed and pen settings (defaults for any never saved)."""
+    settings = QSettings("Plottter", "Plottter")
+    result: dict[str, int | bool] = {}
+    for key, default in PLOT_SETTINGS_DEFAULTS.items():
+        value = settings.value(f"{_PLOT_SETTINGS_GROUP}/{key}", default, type=type(default))
+        result[key] = value if value is not None else default
+    return result
+
+
+def save_plot_settings(values: dict) -> None:
+    """Remember the speed and pen settings in *values* (other keys ignored)."""
+    settings = QSettings("Plottter", "Plottter")
+    for key, default in PLOT_SETTINGS_DEFAULTS.items():
+        if key in values:
+            settings.setValue(f"{_PLOT_SETTINGS_GROUP}/{key}", type(default)(values[key]))
+
+
+# ---------------------------------------------------------------------------
 # Main dialog
 # ---------------------------------------------------------------------------
 
@@ -435,7 +472,9 @@ class AxiDrawDialog(QDialog):
             self._pen_delay_down, self._pen_delay_up,
         ):
             spin.valueChanged.connect(self._schedule_estimate)
+            spin.valueChanged.connect(self._remember_plot_settings)
         self._const_speed.toggled.connect(self._schedule_estimate)
+        self._const_speed.toggled.connect(self._remember_plot_settings)
         self._model_combo.currentIndexChanged.connect(self._schedule_estimate)
         self._scope_all_radio.toggled.connect(self._schedule_estimate)
         self._scope_single_radio.toggled.connect(self._schedule_estimate)
@@ -631,17 +670,19 @@ class AxiDrawDialog(QDialog):
 
         self._speed_pendown = QSpinBox()
         self._speed_pendown.setRange(1, 100)
-        self._speed_pendown.setValue(25)
+        saved = load_plot_settings()
+        self._speed_pendown.setValue(int(saved["speed_pendown"]))
         self._speed_pendown.setSuffix(" %")
         speed_layout.addRow("Drawing speed:", self._speed_pendown)
 
         self._speed_penup = QSpinBox()
         self._speed_penup.setRange(1, 100)
-        self._speed_penup.setValue(75)
+        self._speed_penup.setValue(int(saved["speed_penup"]))
         self._speed_penup.setSuffix(" %")
         speed_layout.addRow("Travel speed:", self._speed_penup)
 
         self._const_speed = QCheckBox("Constant speed (ignore acceleration)")
+        self._const_speed.setChecked(bool(saved["const_speed"]))
         speed_layout.addRow("", self._const_speed)
 
         # --- Pen group ---
@@ -651,19 +692,19 @@ class AxiDrawDialog(QDialog):
 
         self._pen_pos_down = QSpinBox()
         self._pen_pos_down.setRange(0, 100)
-        self._pen_pos_down.setValue(40)
+        self._pen_pos_down.setValue(int(saved["pen_pos_down"]))
         self._pen_pos_down.setSuffix(" %")
         pen_layout.addRow("Pen-down position:", self._pen_pos_down)
 
         self._pen_pos_up = QSpinBox()
         self._pen_pos_up.setRange(0, 100)
-        self._pen_pos_up.setValue(60)
+        self._pen_pos_up.setValue(int(saved["pen_pos_up"]))
         self._pen_pos_up.setSuffix(" %")
         pen_layout.addRow("Pen-up position:", self._pen_pos_up)
 
         self._pen_delay_down = QSpinBox()
         self._pen_delay_down.setRange(0, 2000)
-        self._pen_delay_down.setValue(125)
+        self._pen_delay_down.setValue(int(saved["pen_delay_down"]))
         self._pen_delay_down.setSuffix(" ms")
         self._pen_delay_down.setToolTip(
             "Pause after lowering the pen, before the carriage starts moving. "
@@ -674,7 +715,7 @@ class AxiDrawDialog(QDialog):
 
         self._pen_delay_up = QSpinBox()
         self._pen_delay_up.setRange(0, 2000)
-        self._pen_delay_up.setValue(0)
+        self._pen_delay_up.setValue(int(saved["pen_delay_up"]))
         self._pen_delay_up.setSuffix(" ms")
         pen_layout.addRow("Delay after pen-up:", self._pen_delay_up)
 
@@ -898,6 +939,10 @@ class AxiDrawDialog(QDialog):
             target_h = min(target_h, avail.height() - 80)
 
         self.resize(target_w, target_h)
+
+    def _remember_plot_settings(self, *_args) -> None:  # type: ignore[no-untyped-def]
+        """Save the speed and pen settings so the next session starts from them."""
+        save_plot_settings(self._build_settings())
 
     def _on_model_changed(self, index: int) -> None:
         """Persist the selected plotter model so it's the default next time."""
