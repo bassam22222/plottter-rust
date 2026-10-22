@@ -111,6 +111,138 @@ def test_pen_delay_adds_per_lift():
     assert b - a == pytest.approx(10 * 0.5)
 
 
+# ----------------------------------------------------------------------
+# The NumPy model against the original per-vertex loop
+# ----------------------------------------------------------------------
+
+
+def _loop_estimate(layers_paths, settings, home=(0.0, 0.0)):
+    """The estimator as first written, one vertex at a time (reference)."""
+    from plottter.export import plot_estimate as pe
+
+    def segment(d, vi, vf, v_max, a):
+        if d <= 0.0:
+            return 0.0
+        vi, vf = min(vi, v_max), min(vf, v_max)
+        d_acc = (v_max * v_max - vi * vi) / (2.0 * a)
+        d_dec = (v_max * v_max - vf * vf) / (2.0 * a)
+        if d >= d_acc + d_dec:
+            return (v_max - vi) / a + (v_max - vf) / a + (d - d_acc - d_dec) / v_max
+        v_peak = math.sqrt(max((2.0 * a * d + vi * vi + vf * vf) / 2.0, 0.0))
+        v_peak = max(v_peak, vi, vf)
+        return (v_peak - vi) / a + (v_peak - vf) / a
+
+    def path_seconds(points, v_max, a):
+        dists, dirs = [], []
+        for i in range(1, len(points)):
+            dx = points[i][0] - points[i - 1][0]
+            dy = points[i][1] - points[i - 1][1]
+            d = math.hypot(dx, dy)
+            if d < 1e-9:
+                continue
+            dists.append(d)
+            dirs.append((dx / d, dy / d))
+        m = len(dists)
+        if m == 0:
+            return 0.0, 0.0
+        delta = pe.CORNERING / 5000.0
+        vel = [0.0] * (m + 1)
+        for i in range(1, m):
+            v = min(math.sqrt(vel[i - 1] ** 2 + 2.0 * a * dists[i - 1]), v_max)
+            cosine = -(dirs[i - 1][0] * dirs[i][0] + dirs[i - 1][1] * dirs[i][1])
+            root = math.sqrt(max(0.0, (1.0 - cosine) / 2.0))
+            denom = 1.0 - root
+            rfactor = (delta * root) / denom if denom > 1e-4 else 1e5
+            vel[i] = min(v, math.sqrt(a * rfactor))
+        for i in range(m - 1, 0, -1):
+            vel[i] = min(vel[i], math.sqrt(vel[i + 1] ** 2 + 2.0 * a * dists[i]))
+        total = sum(segment(dists[i], vel[i], vel[i + 1], v_max, a) for i in range(m))
+        return total, sum(dists)
+
+    v_down, v_up = pe._speeds_in_s(settings)
+    a_down, a_up = pe._accels_in_s2(settings)
+    draw_s = travel_s = draw_in = travel_in = 0.0
+    lifts = 0
+    pos = (home[0] / 25.4, home[1] / 25.4)
+    for paths in layers_paths:
+        for path in paths:
+            if len(path) < 2:
+                continue
+            pts = [(p[0] / 25.4, p[1] / 25.4) for p in path]
+            hop = math.hypot(pts[0][0] - pos[0], pts[0][1] - pos[1])
+            travel_in += hop
+            travel_s += segment(hop, 0.0, 0.0, v_up, a_up)
+            secs, length = path_seconds(pts, v_down, a_down)
+            draw_in += length
+            draw_s += secs
+            lifts += 1
+            pos = pts[-1]
+    hop = math.hypot(home[0] / 25.4 - pos[0], home[1] / 25.4 - pos[1])
+    travel_in += hop
+    travel_s += segment(hop, 0.0, 0.0, v_up, a_up)
+    return draw_s, travel_s, draw_in * 25.4, travel_in * 25.4, lifts
+
+
+def _random_layers(seed: int) -> list:
+    """Random layers with the awkward cases mixed in."""
+    import random
+
+    rng = random.Random(seed)
+    layers = []
+    for _ in range(rng.randint(1, 3)):
+        paths = []
+        for _ in range(rng.randint(0, 40)):
+            kind = rng.random()
+            if kind < 0.1:
+                paths.append([])  # empty path
+            elif kind < 0.2:
+                paths.append([(rng.uniform(0, 300), rng.uniform(0, 300))])  # one point
+            elif kind < 0.3:
+                p = (rng.uniform(0, 300), rng.uniform(0, 300))
+                paths.append([p, p, p])  # no length at all
+            else:
+                pts = []
+                for _ in range(rng.randint(2, 60)):
+                    if pts and rng.random() < 0.15:
+                        pts.append(pts[-1])  # repeated point
+                    elif pts and rng.random() < 0.3:
+                        x, y = pts[-1]  # tiny step, sharp turn
+                        pts.append((x + rng.uniform(-0.2, 0.2), y + rng.uniform(-0.2, 0.2)))
+                    else:
+                        pts.append((rng.uniform(0, 300), rng.uniform(0, 300)))
+                paths.append(pts)
+        layers.append(paths)
+    return layers
+
+
+@pytest.mark.parametrize("seed", range(25))
+@pytest.mark.parametrize(
+    "settings",
+    [_SETTINGS, dict(_SETTINGS, speed_pendown=80, speed_penup=100, const_speed=True)],
+    ids=["default", "fast-const"],
+)
+def test_numpy_model_matches_the_vertex_loop(seed, settings):
+    layers = _random_layers(seed)
+    home = (5.0, 7.0) if seed % 2 else (0.0, 0.0)
+    draw_s, travel_s, draw_mm, travel_mm, lifts = _loop_estimate(layers, settings, home)
+    est = estimate_plot_time(layers, settings, home=home)
+    assert est.draw_seconds == pytest.approx(draw_s, rel=1e-9, abs=1e-9)
+    assert est.travel_seconds == pytest.approx(travel_s, rel=1e-9, abs=1e-9)
+    assert est.draw_mm == pytest.approx(draw_mm, rel=1e-9, abs=1e-9)
+    assert est.travel_mm == pytest.approx(travel_mm, rel=1e-9, abs=1e-9)
+    assert est.lifts == lifts
+
+
+def test_numpy_model_handles_layers_without_drawable_paths():
+    est = estimate_plot_time([[[]], [[(3.0, 4.0)]]], _SETTINGS)
+    assert (est.seconds, est.lifts, est.draw_mm, est.travel_mm) == (0.0, 0, 0.0, 0.0)
+    # A path with points but no length still costs its hop and pen cycle.
+    est = estimate_plot_time([[[(30.0, 40.0), (30.0, 40.0)]]], _SETTINGS)
+    assert est.lifts == 1 and est.draw_mm == 0.0
+    assert est.travel_mm == pytest.approx(100.0)
+    assert est.pen_seconds > 0.0
+
+
 def test_format_duration():
     assert format_duration(42) == "42 s"
     assert format_duration(12 * 60 + 20) == "12 min"

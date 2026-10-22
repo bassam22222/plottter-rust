@@ -9,7 +9,8 @@ plot_svg_string`:
   limits from acceleration *and* cornering, a backward pass so every slowdown
   is reachable, then trapezoidal/triangular segment profiles; pen-up moves are
   single trapezoids; pen raise/lower times use the servo formula from
-  ``pen_handling.py``.  Typically within ~10 % of the simulation.
+  ``pen_handling.py``.  Typically within ~10 % of the simulation.  NumPy
+  solves every path at once (~0.3 s per million points).
 * :func:`simulate_plot_time` — pyaxidraw's own **preview mode** (no device
   needed), which runs the real planner and reports its time estimate.  Exact
   by definition, but needs pyaxidraw installed and takes ~1 s per 100k
@@ -22,9 +23,11 @@ inches and seconds; the public API here takes mm and returns seconds.
 
 from __future__ import annotations
 
-import math
+import itertools
 from dataclasses import dataclass
-from typing import Any, Iterable
+from typing import Iterable
+
+import numpy as np
 
 from plottter.models.path import Polyline
 
@@ -115,75 +118,96 @@ def pen_cycle_ms(settings: dict) -> tuple[float, float]:
 # ----------------------------------------------------------------------
 
 
-def _segment_seconds(d: float, vi: float, vf: float, v_max: float, a: float) -> float:
+def _segment_seconds(d, vi, vf, v_max: float, a: float):
     """Time to cover *d* from speed *vi* to *vf* with cruise *v_max* and accel *a*.
 
-    Trapezoid when the distance allows reaching ``v_max``; otherwise a
-    triangular profile peaking at the highest speed reachable within *d*.
-    ``vi``/``vf`` are assumed reachable (the caller's passes guarantee it).
+    Works on scalars or NumPy arrays.  Trapezoid when the distance allows
+    reaching ``v_max``; otherwise a triangular profile peaking at the highest
+    speed reachable within *d*.  ``vi``/``vf`` are assumed reachable (the
+    caller's passes guarantee it).
     """
-    if d <= 0.0:
-        return 0.0
-    if a <= 0.0 or v_max <= 0.0:
-        return d / max(v_max, 1e-9)
-    vi = min(vi, v_max)
-    vf = min(vf, v_max)
+    d = np.asarray(d, dtype=float)
+    vi = np.minimum(vi, v_max)
+    vf = np.minimum(vf, v_max)
     d_acc = (v_max * v_max - vi * vi) / (2.0 * a)
     d_dec = (v_max * v_max - vf * vf) / (2.0 * a)
-    if d >= d_acc + d_dec:
-        return (v_max - vi) / a + (v_max - vf) / a + (d - d_acc - d_dec) / v_max
-    v_peak = math.sqrt(max((2.0 * a * d + vi * vi + vf * vf) / 2.0, 0.0))
-    v_peak = max(v_peak, vi, vf)
-    return (v_peak - vi) / a + (v_peak - vf) / a
+    trapezoid = (v_max - vi) / a + (v_max - vf) / a + (d - d_acc - d_dec) / v_max
+    v_peak = np.sqrt(np.maximum((2.0 * a * d + vi * vi + vf * vf) / 2.0, 0.0))
+    v_peak = np.maximum(np.maximum(v_peak, vi), vf)
+    triangle = (v_peak - vi) / a + (v_peak - vf) / a
+    return np.where(d <= 0.0, 0.0, np.where(d >= d_acc + d_dec, trapezoid, triangle))
 
 
-def _path_seconds(points: Polyline, v_max: float, a: float) -> tuple[float, float]:
-    """(seconds, length) to draw *points* (inches) with the planner's profile.
+def _flatten(paths: list[Polyline]) -> tuple[np.ndarray, np.ndarray]:
+    """(points as an (n, 2) float array, points per path) for *paths*."""
+    lens = np.fromiter((len(p) for p in paths), dtype=np.int64, count=len(paths))
+    n = int(lens.sum())
+    flat = np.fromiter(
+        itertools.chain.from_iterable(itertools.chain.from_iterable(paths)),
+        dtype=float,
+        count=2 * n,
+    )
+    return flat.reshape(-1, 2), lens
 
-    Forward pass: each vertex speed is capped by what acceleration allows
-    from the previous vertex, by ``v_max``, and by the cornering limit for
-    the turn at that vertex.  Backward pass: cap each vertex so the next one
-    is reachable while decelerating.  Then sum the segment profiles.
+
+def _draw_seconds(
+    pts: np.ndarray, lens: np.ndarray, v_max: float, a: float
+) -> tuple[float, float]:
+    """(seconds, length) to draw every path, with the planner's speed profile.
+
+    *pts* holds all paths' points (inches) back to back, *lens* the points per
+    path (each >= 2).  Per path, the planner caps each vertex speed by
+    acceleration from the previous vertex, by ``v_max`` and by the cornering
+    limit (forward pass), then so the next vertex stays reachable while
+    decelerating (backward pass); paths start and end at rest.
+
+    With ``w = v²`` and ``S`` the running sum of ``2·a·d`` over the vertices,
+    the forward pass ``w_i = min(w_{i-1} + 2a·d_{i-1}, cap_i)`` is
+    ``minimum.accumulate(cap − S) + S``, and the backward pass is the same
+    from the other end.  The zero caps at every path's start and end reset
+    both passes, so all paths are solved at once.
     """
-    n = len(points)
-    if n < 2:
-        return 0.0, 0.0
-    dists: list[float] = []
-    dirs: list[tuple[float, float]] = []
-    for i in range(1, n):
-        dx = points[i][0] - points[i - 1][0]
-        dy = points[i][1] - points[i - 1][1]
-        d = math.hypot(dx, dy)
-        if d < 1e-9:
-            continue
-        dists.append(d)
-        dirs.append((dx / d, dy / d))
-    m = len(dists)
+    seg = np.diff(pts, axis=0)
+    keep = np.ones(len(seg), dtype=bool)
+    keep[(np.cumsum(lens) - 1)[:-1]] = False  # hops between paths
+    path_id = np.repeat(np.arange(len(lens)), lens - 1)
+    seg = seg[keep]
+    d = np.hypot(seg[:, 0], seg[:, 1])
+    nonzero = d >= 1e-9  # zero-length steps don't turn a corner
+    seg, d, path_id = seg[nonzero], d[nonzero], path_id[nonzero]
+    m = len(d)
     if m == 0:
         return 0.0, 0.0
-    length = sum(dists)
-    delta = CORNERING / 5000.0
-    # vel[i] = speed at the vertex *entering* segment i (vel[0] = start = 0),
-    # vel[m] = speed at the end = 0.
-    vel = [0.0] * (m + 1)
-    for i in range(1, m):
-        v = math.sqrt(vel[i - 1] ** 2 + 2.0 * a * dists[i - 1])
-        v = min(v, v_max)
-        # Cornering: junction speed from the deflection between segments.
-        cosine = -(dirs[i - 1][0] * dirs[i][0] + dirs[i - 1][1] * dirs[i][1])
-        root = math.sqrt(max(0.0, (1.0 - cosine) / 2.0))
-        denom = 1.0 - root
-        rfactor = (delta * root) / denom if denom > 1e-4 else 1e5
-        v = min(v, math.sqrt(a * rfactor))
-        vel[i] = v
-    for i in range(m - 1, 0, -1):
-        v_reach = math.sqrt(vel[i + 1] ** 2 + 2.0 * a * dists[i])
-        if vel[i] > v_reach:
-            vel[i] = v_reach
-    total = 0.0
-    for i in range(m):
-        total += _segment_seconds(dists[i], vel[i], vel[i + 1], v_max, a)
-    return total, length
+    unit = seg / d[:, None]
+    first = np.ones(m, dtype=bool)
+    first[1:] = path_id[1:] != path_id[:-1]
+    last = np.ones(m, dtype=bool)
+    last[:-1] = path_id[1:] != path_id[:-1]
+
+    # Speed cap (squared) at the vertex starting each segment: cornering at
+    # the turn from the previous segment, or rest at a path's start.
+    cosine = np.zeros(m)
+    cosine[1:] = -(unit[1:, 0] * unit[:-1, 0] + unit[1:, 1] * unit[:-1, 1])
+    root = np.sqrt(np.maximum(0.0, (1.0 - cosine) / 2.0))
+    denom = 1.0 - root
+    with np.errstate(divide="ignore", invalid="ignore"):
+        rfactor = np.where(denom > 1e-4, (CORNERING / 5000.0) * root / denom, 1e5)
+    cap_start = np.minimum(v_max * v_max, a * rfactor)
+    cap_start[first] = 0.0
+
+    # Vertex list: each segment's start vertex, plus one end vertex per path.
+    seg_vertex = np.arange(m) + (np.cumsum(last) - last)
+    n_vertices = m + int(last.sum())
+    cap = np.zeros(n_vertices)
+    cap[seg_vertex] = cap_start
+    step = np.zeros(n_vertices)
+    step[seg_vertex] = 2.0 * a * d
+    S = np.concatenate(([0.0], np.cumsum(step)[:-1]))
+    w = np.minimum.accumulate(cap - S) + S
+    w = np.minimum(w, np.minimum.accumulate((w + S)[::-1])[::-1] - S)
+    v = np.sqrt(np.maximum(w, 0.0))
+    seconds = _segment_seconds(d, v[seg_vertex], v[seg_vertex + 1], v_max, a)
+    return float(seconds.sum()), float(d.sum())
 
 
 # ----------------------------------------------------------------------
@@ -207,27 +231,24 @@ def estimate_plot_time(
     a_down, a_up = _accels_in_s2(settings)
     raise_ms, lower_ms = pen_cycle_ms(settings)
     pen_cycle_s = (raise_ms + lower_ms) / 1000.0
+    home_in = np.array(home, dtype=float) / MM_PER_INCH
 
-    draw_s = travel_s = 0.0
-    draw_in = travel_in = 0.0
-    lifts = 0
-    pos = (home[0] / MM_PER_INCH, home[1] / MM_PER_INCH)
-    for paths in layers_paths:
-        for path in paths:
-            if len(path) < 2:
-                continue
-            pts = [(p[0] / MM_PER_INCH, p[1] / MM_PER_INCH) for p in path]
-            hop = math.hypot(pts[0][0] - pos[0], pts[0][1] - pos[1])
-            travel_in += hop
-            travel_s += _segment_seconds(hop, 0.0, 0.0, v_up, a_up)
-            secs, length = _path_seconds(pts, v_down, a_down)
-            draw_in += length
-            draw_s += secs
-            lifts += 1
-            pos = pts[-1]
-    hop = math.hypot(home[0] / MM_PER_INCH - pos[0], home[1] / MM_PER_INCH - pos[1])
-    travel_in += hop
-    travel_s += _segment_seconds(hop, 0.0, 0.0, v_up, a_up)
+    paths = [p for layer in layers_paths for p in layer if len(p) >= 2]
+    lifts = len(paths)
+    if lifts:
+        pts, lens = _flatten(paths)
+        pts = pts / MM_PER_INCH
+        starts = np.concatenate(([0], np.cumsum(lens)[:-1]))
+        ends = starts + lens - 1
+        hop_from = np.vstack([home_in, pts[ends]])
+        hop_to = np.vstack([pts[starts], home_in])
+        draw_s, draw_in = _draw_seconds(pts, lens, v_down, a_down)
+    else:
+        hop_from = hop_to = home_in[None, :]
+        draw_s = draw_in = 0.0
+    hops = np.hypot(*(hop_to - hop_from).T)
+    travel_in = float(hops.sum())
+    travel_s = float(_segment_seconds(hops, 0.0, 0.0, v_up, a_up).sum())
     pen_s = lifts * pen_cycle_s
     return PlotEstimate(
         seconds=draw_s + travel_s + pen_s,
