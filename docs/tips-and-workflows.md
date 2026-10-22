@@ -198,6 +198,7 @@ Only the selected layer changes, and the result is undoable. Trimming cuts paths
 - Use **Feather** (0.5–1.0 mm) to soften mask edges for more natural transitions
 - Use **Grow** (positive) to expand the mask slightly, or **Shrink** (negative) to pull it inward
 - Save masks to the project with **Save Current** — you can create multiple masks and switch between them without losing work
+- To plot parts of a one-colour drawing in other colours, outline each part with the **Polygon** tool and click **Split to New Layer** — see [Using a mask on an existing layer](layers-and-colors.md#using-a-mask-on-an-existing-layer)
 
 ---
 

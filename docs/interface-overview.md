@@ -89,7 +89,7 @@ The **Mode Panel** selects the type of art generation:
 | **Image to Lines** | Convert a raster image to plotter paths via edge detection, hatching, stippling, halftone, hedcut, or flow fields |
 | **3D Scene** | Create 3D wireframe objects with hidden line removal, shadows, and mesh import |
 | **Color Separation** | Separate an image by hue, luminance, or channel and assign each color to a separate layer |
-| **Mask Paint** | Paint regions on the canvas with a brush to create custom masks for per-region line art; supports AI-assisted mask generation (requires Replicate API key) |
+| **Mask Paint** | Paint regions on the canvas with a brush to create custom masks for per-region line art, clip a layer to a mask (**Apply to Layer**), or move a layer's lines inside the mask to a new layer with its own pen (**Split to New Layer**); supports AI-assisted mask generation (requires Replicate API key) |
 
 Selecting a mode updates the **Settings Panel** on the right with relevant controls.
 
