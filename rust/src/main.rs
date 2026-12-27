@@ -60,7 +60,15 @@ fn main() {
             let start = move |cc: &eframe::CreationContext<'_>| -> Result<Box<dyn eframe::App>, _> {
                 Ok(Box::new(app::App::new(&cc.egui_ctx, file.as_deref())))
             };
-            eframe::run_native("Plottter", options, Box::new(start)).map_err(|e| e.to_string())
+            eframe::run_native("Plottter", options, Box::new(start)).map_err(|e| {
+                let e = e.to_string();
+                // Started from an icon, there is nowhere else to read it.
+                if cfg!(any(windows, target_os = "macos")) {
+                    let text = format!("Plottter could not open its window. It needs OpenGL 2 or newer; updating the graphics driver may help.\n\n{e}");
+                    rfd::MessageDialog::new().set_level(rfd::MessageLevel::Error).set_title("Plottter").set_description(text).show();
+                }
+                e
+            })
         }
     };
     if let Err(e) = result {
