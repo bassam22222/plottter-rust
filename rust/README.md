@@ -1,3 +1,5 @@
+<img src="assets/icon/plottter.svg" alt="" width="96" align="right">
+
 # Plottter in Rust
 
 A native rewrite of [Plottter](https://github.com/pywkt/plottter) by pywkt, which makes vector art for pen plotters. It opens
@@ -5,7 +7,11 @@ and saves the same `.plottter` projects as the Python app in the parent folder.
 
 ![The app with a picture split into four pens and a mask painted over it](docs/screenshot.png)
 
-You need [Rust](https://rustup.rs) 1.95 or newer and a C compiler. Maps also need `curl`, and sound files other than WAV need
+**On Ubuntu or Debian**, download the `.deb` from the
+[releases](https://github.com/bassam22222/plottter-rust/releases) and open it, or run `sudo apt install ./plottter_*.deb`. For other
+Linux systems there is a `.tar.gz`; `./install.sh` in it adds the app to your menu.
+
+To build it yourself, you need [Rust](https://rustup.rs) 1.95 or newer and a C compiler. Maps also need `curl`, and sound files other than WAV need
 `ffmpeg`.
 
 ```bash

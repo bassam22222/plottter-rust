@@ -34,9 +34,11 @@ fn main() {
         Some(a) if a.starts_with('-') => cli::run(&args),
         file => {
             let file = file.map(std::path::PathBuf::from);
+            let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon/256.png")).expect("bundled");
             let options = eframe::NativeOptions {
                 viewport: egui::ViewportBuilder::default()
                     .with_app_id("plottter")
+                    .with_icon(icon)
                     .with_inner_size([1360.0, 860.0])
                     .with_min_inner_size([960.0, 600.0])
                     .with_drag_and_drop(true),

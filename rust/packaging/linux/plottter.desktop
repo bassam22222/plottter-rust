@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Plottter
+GenericName=Pen Plotter Art
+GenericName[ar]=رسم للبلوتر
+Comment=Make vector art for pen plotters
+Comment[ar]=رسومات خطية لأجهزة البلوتر
+Exec=plottter %f
+Icon=plottter
+Terminal=false
+Categories=Graphics;VectorGraphics;2DGraphics;
+Keywords=plotter;svg;gcode;hpgl;generative;
+MimeType=application/x-plottter;
+StartupWMClass=plottter
