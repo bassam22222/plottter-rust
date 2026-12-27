@@ -1,6 +1,7 @@
 //! Triangle meshes: reading STL and OBJ files, slicing them, and finding what a ray hits.
 
 use std::collections::{HashMap, HashSet};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
@@ -163,13 +164,19 @@ impl Mesh {
             return Ok(mesh.clone());
         }
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        let bytes = std::fs::read(path).map_err(|e| format!("Could not open {name}: {e}"))?;
+        let mut bytes = Vec::new();
+        crate::model::open_file(path)
+            .and_then(|mut f| f.read_to_end(&mut bytes).map_err(|e| e.to_string()))
+            .map_err(|e| format!("Could not open {name}: {e}"))?;
         let parsed = match path.extension().unwrap_or_default().to_ascii_lowercase().to_str() {
             Some("stl") => read_stl(&bytes),
             Some("obj") => read_obj(&String::from_utf8_lossy(&bytes)),
             _ => Err("only STL and OBJ files work here".into()),
         };
         let (points, faces) = parsed.map_err(|e| format!("Could not read {name}: {e}"))?;
+        if points.iter().flatten().any(|v| v.abs() > 1e9) {
+            return Err(format!("Could not read {name}: it is too large to be a real model"));
+        }
         let (mut points, mut faces) = weld(&points, &faces);
         if keep < 1.0 {
             (points, faces) = thin_out(points, faces, keep);

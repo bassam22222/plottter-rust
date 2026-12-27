@@ -10,7 +10,7 @@ use serde_json::Value;
 use crate::export::{Format, Settings, export};
 use crate::generators::{CATALOGUE, Ctx, Values, find, scene3d, turtletoy};
 use crate::model::{Canvas, Layer, Project};
-use crate::{optimize, raster::Colour};
+use crate::{optimize, raster::Colour, separate};
 
 const HELP: &str = "\
 Plottter - vector art for pen plotters
@@ -28,6 +28,8 @@ Options:
                        azimuth, elevation, distance, look_at_x, look_at_y, look_at_z,
                        fov or projection of the camera for 3D generators
   --image FILE         source image for image generators
+  --separate METHOD    draw one layer per colour: K-Means, Luminance, RGB or CMYK
+  --colors N           how many colours or brightness bands (default 3)
   --paper SIZE         A4 (default), A3, A2, A1, A0, Letter, Legal
   --margin MM          page margin (default 10)
   --output FILE        a .plottter name saves an editable project
@@ -42,6 +44,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let mut it = args.iter();
     let (mut name, mut preset, mut output, mut image) = (None, None, None, None);
     let (mut paper, mut margin, mut format, mut color) = ("A4".to_string(), 10.0, Format::Svg, "#000000".to_string());
+    let (mut separation, mut colors) = (None, 3);
     let (mut params, mut marks, mut clip, mut shorten, mut settings) = (Vec::new(), true, false, false, Settings::default());
     while let Some(a) = it.next() {
         let mut val = || it.next().cloned().ok_or(format!("{a} needs a value"));
@@ -66,6 +69,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
             "-p" | "--preset" => preset = Some(val()?),
             "-o" | "--output" => output = Some(val()?),
             "--image" => image = Some(val()?),
+            "--separate" => separation = Some(val()?),
+            "--colors" => colors = val()?.parse().map_err(|_| "--colors must be a whole number")?,
             "--param" => params.push(val()?),
             "--paper" => paper = val()?,
             "--margin" => margin = val()?.parse().map_err(|_| "--margin must be a number")?,
@@ -90,6 +95,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let g = find(&name).ok_or(format!("Unknown generator '{name}'"))?;
     let run = g.run.ok_or(format!("'{}' has not been ported yet", g.name))?;
     let mut values = g.defaults();
+    let chosen = preset.clone();
     if let Some(p) = preset {
         let p = g.presets.iter().find(|q| q.name.eq_ignore_ascii_case(&p)).ok_or(format!("Unknown preset '{p}'"))?;
         values.extend(p.params.clone());
@@ -131,7 +137,13 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let note = Mutex::default();
     let grey = image.as_ref().map(Colour::grey);
     let ctx = Ctx { values: &given, canvas: &canvas, image: grey.as_ref(), colour: image.as_ref(), cancel: &cancel, progress: &AtomicU32::new(0), note: &note };
+    let method = separation.map(|m| separate::METHODS.into_iter().find(|n| n.eq_ignore_ascii_case(&m)).ok_or(format!("Unknown separation '{m}'"))).transpose()?;
     let mut layers = match g.layers {
+        _ if method.is_some() => {
+            let preset = g.presets.iter().find(|p| chosen.as_ref().is_some_and(|c| p.name.eq_ignore_ascii_case(c))).map(|p| p.name.clone());
+            let s = separate::Settings { method: method.unwrap().into(), count: colors, generator: g.name.clone(), preset, ..Default::default() };
+            separate::layers(&ctx, image.as_ref().ok_or("--separate needs --image")?, &s, None)?
+        }
         Some(layers) => layers(&ctx)?,
         None => vec![Layer { paths: Arc::new(run(&ctx)?), ..Layer::new("Layer 1", color) }],
     };
@@ -157,7 +169,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
         layers.iter_mut().for_each(|l| l.paths = Arc::new(optimize::optimize(&l.paths, &cancel, |_| ())));
         println!("Pen-up travel: {before:.0} mm -> {:.0} mm in {:.3}s", travel(&layers), t.elapsed().as_secs_f64());
     }
-    g.sign(&mut layers, &values);
+    if method.is_none() {
+        g.sign(&mut layers, &values);
+    }
     let mut project = Project { canvas: canvas.clone(), layers, registration_marks: marks, ..Project::default() };
     if g.category == "3d" {
         project.metadata.insert("scene3d_camera".into(), camera.into());

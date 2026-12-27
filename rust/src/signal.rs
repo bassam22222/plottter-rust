@@ -1,7 +1,6 @@
 //! Sound files and the signal processing the audio generator needs.
 
 use std::f64::consts::{PI, TAU};
-use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::process::Command;
@@ -35,8 +34,8 @@ pub fn load(path: &Path, start: f64, seconds: f64) -> Result<Arc<Sound>, String>
         return Ok(sound.clone());
     }
     let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let file = crate::model::open_file(path).map_err(|e| format!("{name}: {e}"))?;
     let sound = if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("wav")) {
-        let file = File::open(path).map_err(|e| format!("{name}: {e}"))?;
         read_wav(file, |rate, _| ((start * rate) as u64, (seconds * rate) as u64))
     } else {
         decode(path, start, seconds)

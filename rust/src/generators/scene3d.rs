@@ -382,6 +382,8 @@ fn ground_shadow(ctx: &Ctx, shape: &Shape, light: Vec3) -> Vec<Line3> {
     let [low, high] = bounds(outline.iter().map(|p| [p[0], p[1], 0.0]));
     let across = [low, high].iter().flat_map(|a| [low, high].map(|b| b[1] * c - a[0] * s)).collect::<Vec<_>>();
     let (mut t, end) = across.iter().fold((f64::MAX, f64::MIN), |m, v| (m.0.min(*v), m.1.max(*v)));
+    // A step too small for the size would never arrive.
+    let spacing = spacing.max((end - t) / 20_000.0);
     while t <= end {
         lines.extend(chord(&outline, [-s * t, c * t], [c, s]).map(|l| l.to_vec()));
         t += spacing;
@@ -400,6 +402,8 @@ impl Hatch {
         let (gap, (s, c)) = (spacing as f64 / 1e6, (angle as f64 / 1e6).to_radians().sin_cos());
         let across = corners.map(|p| p[1] * c - p[0] * s);
         let (low, high) = across.iter().fold((f64::MAX, f64::MIN), |m, v| (m.0.min(*v), m.1.max(*v)));
+        // No page reaches further.
+        let (low, high) = (low.max(-20_000.0), high.min(20_000.0));
         for i in (low / gap).ceil() as i64..=(high / gap).floor() as i64 {
             let t = i as f64 * gap;
             if let Some(l) = chord(corners, [-s * t, c * t], [c, s]) {

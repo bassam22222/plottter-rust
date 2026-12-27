@@ -8,6 +8,9 @@ mod expr;
 mod font;
 mod generators;
 mod gl_canvas;
+#[cfg(test)]
+mod hostile;
+mod mask;
 mod mesh;
 mod model;
 mod noise;
@@ -17,6 +20,7 @@ mod paths;
 mod raster;
 mod rng;
 mod scene3d;
+mod separate;
 mod signal;
 mod strokes;
 mod theme;

@@ -12,13 +12,16 @@ use serde_json::Value;
 
 use crate::export::{self, Format};
 use crate::font::{self, Face, INSTALLED};
-use crate::generators::{CATALOGUE, Ctx, Generator, Param, Values, find, image_rect, map, scene3d, turtletoy};
+use crate::generators::{CATALOGUE, Ctx, Generator, Param, Values, find, image_rect, map, scene3d, tame, turtletoy};
 use crate::gl_canvas::{Draw, GlCanvas, View};
 use crate::model::{Canvas, Layer, PAPER_PRESETS, Polyline, Project};
 use crate::raster::{Colour, Raster};
-use crate::{optimize, theme};
+use crate::mask::{self, Brush, Mask};
+use crate::{optimize, separate, theme};
 
 const UNDO_LIMIT: usize = 100;
+const UNDO_MASK_BYTES: usize = 256 << 20;
+const SEPARATE: &str = "Separate colours";
 const LAYER_COLORS: [&str; 8] = ["#000000", "#1d4ed8", "#b91c1c", "#15803d", "#a16207", "#7e22ce", "#0e7490", "#be185d"];
 const PEN_MM: f32 = 0.3;
 /// Settings some generators repeat; the Fit / Stretch switch above them is the one that counts.
@@ -72,6 +75,40 @@ struct Job {
     view: Option<(&'static str, Value)>,
 }
 
+/// What the left panel is for.
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Draw,
+    Separate,
+    Mask,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Tool {
+    Brush,
+    Rectangle,
+    Ellipse,
+    Polygon,
+    Lasso,
+}
+
+struct MaskTools {
+    tool: Tool,
+    brush: Brush,
+    /// The stroke or shape under way, on the page.
+    points: Vec<[f64; 2]>,
+    /// The button went down on the canvas and is still down.
+    down: bool,
+    grow: f64,
+    feather: f64,
+    name: String,
+    /// The saved mask that was loaded or saved last.
+    loaded: Option<String>,
+    texture: Option<egui::TextureHandle>,
+    /// The mask changed since the texture was made.
+    stale: bool,
+}
+
 struct Source {
     name: String,
     raw: Arc<Colour>,
@@ -113,6 +150,9 @@ pub struct App {
     /// Dragging on the canvas turns the camera or moves the map instead of the page.
     orbit: bool,
     preset: Option<&'static str>,
+    mode: Mode,
+    separation: separate::Settings,
+    masks: MaskTools,
     live: bool,
     live_due: bool,
     source: Option<Source>,
@@ -132,6 +172,8 @@ pub struct App {
 
     zoom: f32,
     pan: egui::Vec2,
+    /// Top left corner of the canvas in the window.
+    canvas_at: egui::Pos2,
     fitted: bool,
     show_travel: bool,
     show_image: bool,
@@ -167,6 +209,20 @@ impl App {
             map_view: Value::Null,
             orbit: true,
             preset: None,
+            mode: Mode::Draw,
+            separation: separate::Settings::default(),
+            masks: MaskTools {
+                tool: Tool::Brush,
+                brush: Brush { size_mm: 5.0, erase: false },
+                points: Vec::new(),
+                down: false,
+                grow: 0.0,
+                feather: 0.0,
+                name: String::new(),
+                loaded: None,
+                texture: None,
+                stale: true,
+            },
             live: true,
             live_due: false,
             source: None,
@@ -183,6 +239,7 @@ impl App {
             simplify_mm: 0.05,
             zoom: 1.0,
             pan: egui::Vec2::ZERO,
+            canvas_at: egui::Pos2::ZERO,
             fitted: true,
             show_travel: false,
             show_image: true,
@@ -215,6 +272,18 @@ impl App {
         if self.undo.len() > UNDO_LIMIT {
             self.undo.remove(0);
         }
+        // Every step can hold a mask of its own, megabytes each on large paper.
+        let mut size = 0;
+        let mut seen = std::ptr::null();
+        let keep = self.undo.iter().rev().take_while(|p| {
+            if let Some(m) = p.mask.as_ref().filter(|m| Arc::as_ptr(m) != seen) {
+                seen = Arc::as_ptr(m);
+                size += m.data.len();
+            }
+            size <= UNDO_MASK_BYTES
+        });
+        let drop = self.undo.len() - keep.count().max(1);
+        self.undo.drain(..drop);
         self.redo.clear();
         self.live_step = None;
         self.dirty = true;
@@ -227,12 +296,16 @@ impl App {
             to.push(std::mem::replace(&mut self.project, p));
             self.live_step = None;
             self.dirty = true;
+            self.masks.stale = true;
+            self.masks.points.clear();
+            self.masks.down = false;
             self.select_layer(self.selected);
         }
     }
 
-    fn replace_project(&mut self, project: Project, file: Option<PathBuf>) {
+    fn replace_project(&mut self, mut project: Project, file: Option<PathBuf>) {
         self.cancel_job();
+        project.layers.iter_mut().for_each(tame);
         self.project = project;
         self.file = file;
         self.dirty = false;
@@ -240,6 +313,9 @@ impl App {
         self.redo.clear();
         self.live_step = None;
         self.fitted = true;
+        self.masks.stale = true;
+        self.masks.points.clear();
+        (self.masks.loaded, self.masks.name) = (None, String::new());
         self.select_layer(0);
     }
 
@@ -359,6 +435,10 @@ impl App {
         self.camera = scene3d::default_camera();
         self.camera.extend(self.project.metadata.get("scene3d_camera").and_then(Value::as_object).cloned().unwrap_or_default());
         self.map_view = self.project.metadata.get("map_view").cloned().unwrap_or_default();
+        if let Some(s) = self.layer().and_then(separate::Settings::of) {
+            self.separation = s;
+            return;
+        }
         let Some(info) = self.project.layers.get(self.selected).and_then(settings) else { return };
         let Some(g) = info["generator_name"].as_str().and_then(find).filter(|g| g.run.is_some()) else { return };
         let mut values = g.defaults();
@@ -523,13 +603,41 @@ impl App {
     ) {
         let layers = self.set(self.selected).into_iter().map(|i| &self.project.layers[i]);
         // The credit on a map belongs in the margin that Clip clears.
-        let credit = |l: &Layer| label == "Clip" && l.name == map::CREDIT_LAYER;
+        let credit = |l: &Layer| ["Clip", "Mask"].contains(&label) && l.name == map::CREDIT_LAYER;
         let todo: Vec<_> = layers.filter(|l| !l.locked && !l.paths.is_empty() && !credit(l)).map(|l| (l.id.clone(), l.paths.clone())).collect();
         if todo.is_empty() && self.layer().is_some_and(|l| !l.locked) {
             return self.error("This layer is empty. Generate something first.");
         }
         self.start(ctx, label.into(), None, false, move |cancel, progress| {
             Ok(Drawn::Paths(todo.into_iter().map(|(id, paths)| (id, work(&paths, cancel, progress))).collect()))
+        });
+    }
+
+    /// Split the picture into layers and draw them, or draw only the selected one again.
+    fn separate(&mut self, ctx: &egui::Context, only: bool) {
+        let Some(s) = &self.source else { return self.error("Load an image first.") };
+        let (raw, ready, grey) = (s.raw.clone(), s.colour.clone(), s.ready.clone());
+        let new = self.separation.clone();
+        let set = self.set(self.selected);
+        let before = self.layer().and_then(separate::Settings::of);
+        let only = match before {
+            _ if !only => None,
+            Some(old) if old.same_split(&new) => {
+                let at = set.iter().position(|i| *i == self.selected).unwrap_or(0);
+                Some((at, set.iter().map(|i| self.project.layers[*i].clone()).collect()))
+            }
+            Some(_) => return self.error("The colours are split differently now. Draw all the layers again."),
+            None => return self.error("Select one of the separated layers first."),
+        };
+        if set.iter().any(|i| self.project.layers[*i].locked) {
+            return self.error("One of these colour layers is locked. Unlock it to draw them again.");
+        }
+        let canvas = self.project.canvas.clone();
+        let values = Values::from_iter([("image_fit_mode".to_string(), self.fit.into())]);
+        self.start(ctx, SEPARATE.into(), None, false, move |cancel, progress| {
+            let note = Mutex::default();
+            let ctx = Ctx { values: &values, canvas: &canvas, image: Some(&grey), colour: Some(&ready), cancel, progress, note: &note };
+            separate::layers(&ctx, &raw, &new, only).map(Drawn::Layers)
         });
     }
 
@@ -592,6 +700,8 @@ impl App {
         }
         // Let a quick preview finish, or a steady drag would restart it forever and show nothing.
         let nearly = self.job.as_ref().is_some_and(|j| j.live && j.started.elapsed().as_millis() < 300);
+        // The preview belongs to the Draw panel.
+        self.live_due &= self.mode == Mode::Draw;
         if self.live_due && self.live && !nearly {
             self.live_due = false;
             // Never let a preview overwrite art made some other way; that takes a Generate click.
@@ -636,9 +746,9 @@ impl App {
                 let (before, after) = both(&optimize::travel);
                 format!("Pen-up travel {before:.0} mm to {after:.0} mm in {secs:.2} s")
             }
-            "Clip" => {
+            l @ ("Clip" | "Mask") => {
                 let (before, after) = both(&|p| p.iter().flat_map(|l| l.windows(2)).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum());
-                format!("Cut {:.2} m of line outside the margins", (before - after) / 1000.0)
+                format!("Cut {:.2} m of line outside the {}", (before - after) / 1000.0, if l == "Clip" { "margins" } else { "mask" })
             }
             "Simplify" => {
                 let (before, after) = both(&|p| p.iter().map(Vec::len).sum::<usize>() as f64);
@@ -679,7 +789,9 @@ impl App {
         if layers.is_empty() {
             return self.info(format!("{} drew nothing with these settings.", job.label));
         }
-        let old = self.set(at);
+        // Colours split from a picture go below a drawing that was made some other way.
+        let beside = job.label == SEPARATE && separate::Settings::of(&self.project.layers[at]).is_none() && !self.project.layers[at].paths.is_empty();
+        let old = if beside { Vec::new() } else { self.set(at) };
         if !(job.live && self.live_step.as_ref() == Some(&job.layer)) {
             self.checkpoint();
         }
@@ -687,7 +799,7 @@ impl App {
             self.project.metadata.insert("map_attribution".into(), crate::osm::CREDIT.into());
         }
         self.keep_view(job.view);
-        let shown = self.layer().map(|l| l.id.clone());
+        let shown = self.layer().filter(|_| !beside).map(|l| l.id.clone());
         // A colour that was there before keeps its identity, and stays hidden if it was.
         for new in &mut layers {
             if let Some(l) = old.iter().map(|i| &self.project.layers[*i]).find(|l| l.name == new.name && l.color == new.color) {
@@ -699,7 +811,7 @@ impl App {
         }
         let (first, count) = (layers[0].id.clone(), layers.len());
         let paths = layers.iter().map(|l| l.paths.len()).sum::<usize>();
-        let start = old[0];
+        let start = old.first().map_or(at + 1, |i| *i);
         let mut i = 0;
         self.project.layers.retain(|_| {
             i += 1;
@@ -727,7 +839,7 @@ impl App {
         let bar = egui::Frame::new().fill(theme::PANEL).inner_margin(8);
         egui::Panel::top("toolbar").frame(bar).show(ui, |ui| self.toolbar(ui));
         egui::Panel::bottom("status").frame(bar).show(ui, |ui| self.status_bar(ui));
-        egui::Panel::left("generate").frame(bar.inner_margin(12)).default_size(320.0).size_range(290.0..=440.0).show(ui, |ui| self.generate_panel(ui));
+        egui::Panel::left("generate").frame(bar.inner_margin(12)).default_size(320.0).size_range(290.0..=440.0).show(ui, |ui| self.left_panel(ui));
         egui::Panel::right("layers").frame(bar.inner_margin(12)).default_size(270.0).size_range(250.0..=380.0).show(ui, |ui| self.layer_panel(ui));
         egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG)).show(ui, |ui| self.canvas(ui));
         self.dialogs(&ctx);
@@ -771,7 +883,11 @@ impl App {
             self.export_open = true;
         }
         if hit(GENERATE) {
-            self.generate(ctx, false);
+            match self.mode {
+                Mode::Draw => self.generate(ctx, false),
+                Mode::Separate => self.separate(ctx, false),
+                Mode::Mask => {}
+            }
         }
     }
 
@@ -837,6 +953,365 @@ impl App {
                 }
             });
         });
+    }
+
+    fn left_panel(&mut self, ui: &mut Ui) {
+        ui.columns(3, |columns| {
+            let tabs = [
+                (Mode::Draw, "Draw", "Draw a layer with a generator"),
+                (Mode::Separate, "Separate", "Split a picture into one layer per pen colour"),
+                (Mode::Mask, "Mask", "Paint the area that a layer should keep"),
+            ];
+            for (ui, (mode, label, tip)) in columns.iter_mut().zip(tabs) {
+                let tab = egui::Button::selectable(self.mode == mode, label);
+                if ui.add_sized([ui.available_width(), 28.0], tab).on_hover_text(tip).clicked() {
+                    self.mode = mode;
+                    self.masks.points.clear();
+                    self.masks.down = false;
+                }
+            }
+        });
+        ui.separator();
+        match self.mode {
+            Mode::Draw => self.generate_panel(ui),
+            Mode::Separate => self.separate_panel(ui),
+            Mode::Mask => self.mask_panel(ui),
+        }
+        // Dropped anywhere in the window.
+        if self.mode != Mode::Draw {
+            let ctx = ui.ctx().clone();
+            if let Some(p) = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf())) {
+                self.load_image(&ctx, &p);
+            }
+        }
+    }
+
+    fn separate_panel(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        egui::Panel::bottom("separate_actions")
+            .frame(egui::Frame::new().inner_margin(egui::Margin { top: 10, ..Default::default() }))
+            .show(ui, |ui| {
+                self.job_progress(ui);
+                if primary_button(ui, true, "Separate and draw").on_hover_text(ctx.format_shortcut(&GENERATE)).clicked() {
+                    self.separate(&ctx, false);
+                }
+                let ours = self.layer().and_then(separate::Settings::of).is_some();
+                let again = ui.add_enabled(ours, egui::Button::new("Redraw selected layer only"));
+                if again.on_hover_text("Give one colour a generator or preset of its own").clicked() {
+                    self.separate(&ctx, true);
+                }
+            });
+        self.image_section(ui);
+        ui.separator();
+        let s = &mut self.separation;
+        let choose = |ui: &mut Ui, label: &str, shown: &str, choices: &mut dyn Iterator<Item = &str>| {
+            let id = ui.label(RichText::new(label).color(theme::MUTED)).id;
+            let mut picked = None;
+            let width = ui.available_width();
+            let combo = egui::ComboBox::from_id_salt(label).width(width).height(480.0).selected_text(shown).show_ui(ui, |ui| {
+                for c in choices {
+                    if ui.selectable_label(c == shown, c).clicked() {
+                        picked = Some(c.to_string());
+                    }
+                }
+            });
+            combo.response.labelled_by(id);
+            picked
+        };
+        if let Some(m) = choose(ui, "Split by", &s.method, &mut separate::METHODS.into_iter()) {
+            s.method = m;
+            s.count = s.count.min(s.most());
+            s.channels = [true; 4];
+        }
+        let help = match s.method.as_str() {
+            "K-Means" => "Groups similar colours. Each layer takes the average colour of its group.",
+            "Luminance" => "Splits the picture into bands from dark to light.",
+            "RGB" => "One layer per channel, drawn where that channel is dark.",
+            _ => "One layer per printing ink, drawn where the ink is strong.",
+        };
+        ui.label(RichText::new(help).small().color(theme::MUTED));
+        let channels = separate::channels(&s.method);
+        if channels.is_empty() {
+            let label = ui.label(if s.method == "Luminance" { "Bands" } else { "Colors" }).id;
+            let most = s.most();
+            ui.spacing_mut().slider_width = (ui.available_width() - 84.0).max(80.0);
+            ui.add(egui::Slider::new(&mut s.count, 2..=most)).labelled_by(label);
+        } else {
+            ui.horizontal_wrapped(|ui| {
+                for (on, name) in s.channels.iter_mut().zip(channels) {
+                    ui.checkbox(on, *name);
+                }
+            });
+        }
+        ui.separator();
+        if let Some(g) = choose(ui, "Draw with", &s.generator, &mut separate::generators().map(|g| g.name.as_str())) {
+            s.generator = g;
+            s.preset = None;
+        }
+        let presets = find(&s.generator).map_or(&[][..], |g| &g.presets[..]);
+        // "Defaults" stands for no preset, and some generators have a preset called "Default".
+        let shown = s.preset.clone().unwrap_or("Defaults".into());
+        if let Some(p) = choose(ui, "Preset", &shown, &mut std::iter::once("Defaults").chain(presets.iter().map(|p| p.name.as_str()))) {
+            s.preset = Some(p).filter(|p| p != "Defaults");
+        }
+    }
+
+    /// Change the mask as one undo step.
+    fn edit_mask(&mut self, change: impl FnOnce(&mut Mask)) {
+        self.checkpoint();
+        self.touch_mask(change);
+    }
+
+    fn touch_mask(&mut self, change: impl FnOnce(&mut Mask)) {
+        let canvas = self.project.canvas.clone();
+        let mask = self.project.mask.get_or_insert_with(|| Arc::new(Mask::blank(&canvas)));
+        let mask = Arc::make_mut(mask);
+        *mask = std::mem::replace(mask, Mask { w: 0, h: 0, data: Vec::new() }).fitted(&canvas);
+        change(mask);
+        self.masks.stale = true;
+    }
+
+    fn mask_panel(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let covered = self.project.mask.as_ref().map_or(0.0, |m| m.coverage());
+        let painted = covered > 0.0;
+        egui::Panel::bottom("mask_actions")
+            .frame(egui::Frame::new().inner_margin(egui::Margin { top: 10, ..Default::default() }))
+            .show(ui, |ui| {
+                self.job_progress(ui);
+                let r = primary_button(ui, painted && self.job.is_none(), "Cut layer to mask");
+                if r.on_hover_text("Keep only what lies inside the red area, on the selected layer").clicked() {
+                    if let Some(mask) = self.project.mask.clone() {
+                        self.process(&ctx, "Mask", move |paths, _, _| mask.cut(paths));
+                    }
+                }
+            });
+        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let tools = [
+                    (Tool::Brush, "Brush", "Drag to paint"),
+                    (Tool::Rectangle, "Rectangle", "Drag from corner to corner"),
+                    (Tool::Ellipse, "Ellipse", "Drag from corner to corner"),
+                    (Tool::Polygon, "Polygon", "Click the corners. Double-click or Enter closes it, Esc cancels."),
+                    (Tool::Lasso, "Lasso", "Drag around an area"),
+                ];
+                for (tool, label, tip) in tools {
+                    if ui.selectable_label(self.masks.tool == tool, label).on_hover_text(tip).clicked() {
+                        self.masks.tool = tool;
+                        self.masks.points.clear();
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.masks.brush.erase, false, "Add");
+                ui.selectable_value(&mut self.masks.brush.erase, true, "Erase");
+            });
+            ui.spacing_mut().slider_width = (ui.available_width() - 84.0).max(80.0);
+            let m = &mut self.masks;
+            if m.tool == Tool::Brush {
+                let label = ui.label("Brush size").id;
+                ui.add(egui::Slider::new(&mut m.brush.size_mm, 0.5..=50.0).step_by(0.5).suffix(" mm")).labelled_by(label);
+            }
+            if m.tool == Tool::Polygon {
+                ui.label(RichText::new("Double-click or press Enter to close the shape, Esc to cancel.").small().color(theme::MUTED));
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Invert").on_hover_text("Swap inside and outside").clicked() {
+                    self.edit_mask(Mask::invert);
+                }
+                if ui.add_enabled(self.project.mask.is_some(), egui::Button::new("Clear")).clicked() {
+                    self.checkpoint();
+                    self.project.mask = None;
+                    self.masks.stale = true;
+                }
+            });
+
+            let text = if painted { format!("The red area covers {:.1}% of the page.", covered * 100.0) } else { "Paint on the page to mark what to keep.".into() };
+            ui.label(RichText::new(text).small().color(theme::MUTED));
+
+            ui.separator();
+            ui.label(RichText::new("Edge").color(theme::MUTED));
+            let m = &mut self.masks;
+            let label = ui.label("Grow or shrink").id;
+            ui.add(egui::Slider::new(&mut m.grow, -5.0..=5.0).step_by(0.1).suffix(" mm")).labelled_by(label);
+            let label = ui.label("Feather").on_hover_text("Rounds off corners and small bumps").id;
+            ui.add(egui::Slider::new(&mut m.feather, 0.0..=5.0).step_by(0.1).suffix(" mm")).labelled_by(label);
+            let (grow, feather) = (m.grow, m.feather);
+            if ui.add_enabled(painted && (grow != 0.0 || feather != 0.0), egui::Button::new("Refine edge")).clicked() {
+                self.edit_mask(|m| m.refine(grow, feather));
+            }
+
+            ui.separator();
+            ui.label(RichText::new("Saved in this project").color(theme::MUTED));
+            let names = mask::names(&self.project.masks);
+            let (mut load, mut delete) = (None, None);
+            for name in &names {
+                ui.horizontal(|ui| {
+                    let b = egui::Button::selectable(self.masks.loaded.as_ref() == Some(name), name).truncate();
+                    if ui.add_sized([ui.available_width() - 72.0, 28.0], b).on_hover_text("Load this mask").clicked() {
+                        load = Some(name.clone());
+                    }
+                    let r = ui.button("Delete");
+                    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Delete mask {name}")));
+                    if r.clicked() {
+                        delete = Some(name.clone());
+                    }
+                });
+            }
+            ui.add(egui::TextEdit::singleline(&mut self.masks.name).hint_text("Name of the mask").desired_width(f32::INFINITY));
+            let name = self.masks.name.trim().to_string();
+            ui.horizontal(|ui| {
+                let over = names.contains(&name);
+                let label = if over { "Replace" } else { "Save mask" };
+                if ui.add_enabled(painted && !name.is_empty(), egui::Button::new(label)).clicked() {
+                    self.checkpoint();
+                    let mask = self.project.mask.clone().expect("painted");
+                    match mask::save(&mut self.project.masks, &name, &mask) {
+                        Ok(()) => self.info(format!("Saved mask \"{name}\". It is kept when you save the project.")),
+                        Err(e) => self.error(format!("Could not save the mask: {e}")),
+                    }
+                    self.masks.loaded = Some(name.clone());
+                }
+                let old = self.masks.loaded.clone().filter(|o| names.contains(o) && !over && !name.is_empty());
+                if ui.add_enabled(old.is_some(), egui::Button::new("Rename")).on_hover_text("Give the loaded mask this name").clicked() {
+                    if let Some(old) = old {
+                        self.checkpoint();
+                        mask::rename(&mut self.project.masks, &old, &name);
+                        self.masks.loaded = Some(name.clone());
+                    }
+                }
+            });
+            if let Some(name) = load {
+                match mask::load(&self.project.masks, &name) {
+                    Ok(new) => {
+                        let canvas = self.project.canvas.clone();
+                        self.edit_mask(|m| *m = new.fitted(&canvas));
+                        (self.masks.loaded, self.masks.name) = (Some(name.clone()), name);
+                    }
+                    Err(e) => self.error(format!("Could not load the mask: {e}")),
+                }
+            }
+            if let Some(name) = delete {
+                self.checkpoint();
+                mask::delete(&mut self.project.masks, &name);
+                self.info(format!("Deleted mask \"{name}\". Undo brings it back."));
+            }
+        });
+    }
+
+    /// Paint on the mask. Every pointer event counts: a quick stroke can start and end in one frame.
+    fn paint_mask(&mut self, ui: &Ui, resp: &egui::Response, to_page: impl Fn(egui::Pos2) -> [f64; 2]) {
+        let brush = self.masks.brush;
+        let tool = self.masks.tool;
+        for e in ui.input(|i| i.events.clone()) {
+            match e {
+                egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, .. } => {
+                    // Not through a dialog or a menu that covers the canvas.
+                    if !resp.rect.contains(pos) || ui.ctx().layer_id_at(pos) != Some(ui.layer_id()) {
+                        continue;
+                    }
+                    let at = to_page(pos);
+                    self.masks.down = true;
+                    match tool {
+                        Tool::Brush => {
+                            self.edit_mask(|m| m.dab(at, brush));
+                            self.masks.points = vec![at];
+                        }
+                        Tool::Polygon => self.masks.points.push(at),
+                        Tool::Rectangle | Tool::Ellipse => self.masks.points = vec![at, at],
+                        Tool::Lasso => self.masks.points = vec![at],
+                    }
+                }
+                egui::Event::PointerMoved(pos) if self.masks.down && !self.masks.points.is_empty() => {
+                    let at = to_page(pos);
+                    match tool {
+                        Tool::Brush => {
+                            let from = std::mem::replace(&mut self.masks.points[0], at);
+                            self.touch_mask(|m| m.drag(from, at, brush));
+                        }
+                        Tool::Rectangle | Tool::Ellipse => self.masks.points[1] = at,
+                        Tool::Lasso => self.masks.points.push(at),
+                        Tool::Polygon => {}
+                    }
+                }
+                egui::Event::PointerButton { button: egui::PointerButton::Primary, pressed: false, .. } if self.masks.down => {
+                    self.masks.down = false;
+                    if tool == Tool::Polygon {
+                        continue;
+                    }
+                    let points = std::mem::take(&mut self.masks.points);
+                    match (tool, &points[..]) {
+                        (Tool::Rectangle, [a, b]) if a != b => self.edit_mask(|m| m.rectangle(*a, *b, brush.erase)),
+                        (Tool::Ellipse, [a, b]) if a != b => self.edit_mask(|m| m.ellipse(*a, *b, brush.erase)),
+                        (Tool::Lasso, [_, _, _, ..]) => self.edit_mask(|m| m.polygon(&points, brush.erase)),
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+        if tool == Tool::Polygon {
+            let typing = ui.ctx().egui_wants_keyboard_input();
+            let (enter, escape) = ui.input(|i| (i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
+            if escape || resp.secondary_clicked() {
+                self.masks.points.clear();
+            } else if resp.double_clicked() || enter && !typing {
+                let points = std::mem::take(&mut self.masks.points);
+                if points.len() > 2 {
+                    self.edit_mask(|m| m.polygon(&points, brush.erase));
+                }
+            }
+        }
+    }
+
+    /// The mask over the drawing, and the shape under way.
+    fn show_mask(&mut self, p: &egui::Painter, hover: Option<egui::Pos2>, to_screen: impl Fn(f64, f64) -> egui::Pos2) {
+        if std::mem::take(&mut self.masks.stale) {
+            self.masks.texture = self.project.mask.as_ref().filter(|m| !m.data.is_empty()).map(|m| {
+                // Large paper is shown at a lower resolution.
+                let k = m.w.max(m.h).div_ceil(2048);
+                let (w, h) = (m.w / k, m.h / k);
+                let tint: Vec<Color32> = (0..=255u8).map(|v| Color32::from_rgba_unmultiplied(0xDC, 0x26, 0x26, (v as f32 * 0.4) as u8)).collect();
+                let pixels = (0..w * h).map(|i| tint[m.data[i / w * k * m.w + i % w * k] as usize]).collect();
+                p.ctx().load_texture("mask", egui::ColorImage::new([w, h], pixels), Default::default())
+            });
+        }
+        if let (Some(t), Some(m)) = (&self.masks.texture, &self.project.mask) {
+            let [w, h] = m.size_mm();
+            let uv = egui::Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            p.image(t.id(), egui::Rect::from_min_max(to_screen(0.0, 0.0), to_screen(w, h)), uv, Color32::WHITE);
+        }
+        let line = Stroke::new(1.5, Color32::from_rgb(0xDC, 0x26, 0x26));
+        let mut points: Vec<_> = self.masks.points.iter().map(|q| to_screen(q[0], q[1])).collect();
+        match self.masks.tool {
+            Tool::Brush => {
+                if let Some(at) = hover {
+                    let r = (to_screen(self.masks.brush.size_mm / 2.0, 0.0) - to_screen(0.0, 0.0)).x;
+                    p.circle_stroke(at, r, Stroke::new(1.5, Color32::from_gray(90)));
+                }
+            }
+            Tool::Rectangle | Tool::Ellipse => {
+                if let [a, b] = points[..] {
+                    let r = egui::Rect::from_two_pos(a, b);
+                    if self.masks.tool == Tool::Rectangle {
+                        p.rect_stroke(r, 0.0, line, egui::StrokeKind::Middle);
+                    } else {
+                        p.add(egui::epaint::EllipseShape::stroke(r.center(), r.size() / 2.0, line));
+                    }
+                }
+            }
+            Tool::Polygon | Tool::Lasso => {
+                if self.masks.tool == Tool::Polygon {
+                    for q in &points {
+                        p.circle_filled(*q, 3.0, line.color);
+                    }
+                }
+                if !points.is_empty() {
+                    points.extend(hover);
+                    p.add(egui::Shape::line(points, line));
+                }
+            }
+        }
     }
 
     fn generate_panel(&mut self, ui: &mut Ui) {
@@ -1012,7 +1487,7 @@ impl App {
         ui.horizontal(|ui| {
             let mut changed = false;
             // The others always stretch the picture over the drawing area.
-            if self.generator.needs_image() {
+            if self.generator.needs_image() || self.mode == Mode::Separate {
                 for (value, label) in [("fit", "Fit"), ("fill", "Stretch")] {
                     changed |= ui.selectable_value(&mut self.fit, value, label).changed();
                 }
@@ -1027,8 +1502,7 @@ impl App {
         });
     }
 
-    fn generate_actions(&mut self, ui: &mut Ui) {
-        let ctx = ui.ctx().clone();
+    fn job_progress(&mut self, ui: &mut Ui) {
         if let Some(j) = &self.job {
             let f = j.progress.load(Relaxed) as f32 / 1000.0;
             // Quick runs finish before a progress bar would be readable.
@@ -1047,8 +1521,12 @@ impl App {
                 }
             }
         }
-        let button = egui::Button::new(RichText::new("Generate").color(theme::ON_ACCENT).strong().size(15.0)).fill(theme::ACCENT);
-        if ui.add_sized([ui.available_width(), 36.0], button).on_hover_text(ctx.format_shortcut(&GENERATE)).clicked() {
+    }
+
+    fn generate_actions(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        self.job_progress(ui);
+        if primary_button(ui, true, "Generate").on_hover_text(ctx.format_shortcut(&GENERATE)).clicked() {
             self.generate(&ctx, false);
         }
         ui.horizontal(|ui| {
@@ -1126,6 +1604,11 @@ impl App {
         });
         if let Some(i) = select {
             self.select_layer(i);
+            // Show the panel that made this layer.
+            let l = &self.project.layers[self.selected];
+            if self.mode != Mode::Mask && l.generator_info.is_some() {
+                self.mode = if separate::Settings::of(l).is_some() { Mode::Separate } else { Mode::Draw };
+            }
         }
         if let Some(i) = toggle {
             self.checkpoint();
@@ -1303,8 +1786,10 @@ impl App {
     fn canvas(&mut self, ui: &mut Ui) {
         let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         let (w, h) = (self.project.canvas.width_mm as f32, self.project.canvas.height_mm as f32);
-        let orbit = self.orbit && scene3d::uses_camera(&self.generator.name, &self.values[self.generator.name.as_str()]);
-        let moving = self.orbit && self.generator.name == "Map";
+        self.canvas_at = rect.min;
+        let masking = self.mode == Mode::Mask;
+        let orbit = self.mode == Mode::Draw && self.orbit && scene3d::uses_camera(&self.generator.name, &self.values[self.generator.name.as_str()]);
+        let moving = self.mode == Mode::Draw && self.orbit && self.generator.name == "Map";
         let turning = orbit && resp.dragged_by(egui::PointerButton::Primary);
         if turning {
             let get = |k: &str| self.camera[k].as_f64().unwrap_or_default();
@@ -1317,7 +1802,7 @@ impl App {
         } else if moving && resp.dragged_by(egui::PointerButton::Primary) {
             let d = resp.drag_delta() / self.zoom;
             self.move_map([d.x as f64, d.y as f64], 1.0, [0.0; 2]);
-        } else if resp.dragged() {
+        } else if resp.dragged() && !(masking && resp.dragged_by(egui::PointerButton::Primary)) {
             self.pan += resp.drag_delta();
             self.fitted = false;
         }
@@ -1339,7 +1824,7 @@ impl App {
                 self.fitted = false;
             }
         }
-        if resp.double_clicked() {
+        if resp.double_clicked() && !masking {
             self.fitted = true;
         }
         if self.fitted {
@@ -1354,8 +1839,8 @@ impl App {
         p.rect_filled(paper.translate(vec2(0.0, 3.0)).expand(1.0), 2.0, Color32::from_black_alpha(110));
         p.rect_filled(paper, 0.0, Color32::WHITE);
         let area = self.project.canvas.drawing_area();
-        if let Some(s) = self.source.as_ref().filter(|_| self.show_image && self.generator.takes_image()) {
-            let r = image_rect(if self.generator.needs_image() { self.fit } else { "fill" }, &s.ready, area);
+        if let Some(s) = self.source.as_ref().filter(|_| self.show_image && (self.mode != Mode::Draw || self.generator.takes_image())) {
+            let r = image_rect(if self.mode != Mode::Draw || self.generator.needs_image() { self.fit } else { "fill" }, &s.ready, area);
             let r = egui::Rect::from_min_max(to_screen(r[0], r[1]), to_screen(r[2], r[3]));
             let uv = egui::Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
             p.image(s.texture.id(), r, uv, Color32::from_white_alpha(56));
@@ -1395,6 +1880,10 @@ impl App {
             gl.lock().unwrap().paint(painter, [v.width_px as f32, v.height_px as f32], view, &draws);
         });
         p.add(egui::PaintCallback { rect, callback: Arc::new(callback) });
+        if masking {
+            self.paint_mask(ui, &resp, |q| [((q.x - origin.x) / zoom) as f64, ((q.y - origin.y) / zoom) as f64]);
+            self.show_mask(&p, resp.hover_pos(), to_screen);
+        }
     }
 
     fn move_map(&mut self, by: [f64; 2], zoom: f64, at: [f64; 2]) {
@@ -1600,6 +2089,11 @@ fn font_widget(ui: &mut Ui, p: &Param, values: &mut Values) -> bool {
     true
 }
 
+fn primary_button(ui: &mut Ui, enabled: bool, text: &str) -> egui::Response {
+    let button = egui::Button::new(RichText::new(text).color(theme::ON_ACCENT).strong().size(15.0)).fill(theme::ACCENT);
+    ui.add_enabled_ui(enabled, |ui| ui.add_sized([ui.available_width(), 36.0], button)).inner
+}
+
 fn random_value(p: &Param, rng: &mut crate::rng::Pcg64) -> Option<Value> {
     Some(match p.kind.as_str() {
         "FloatParam" => {
@@ -1734,7 +2228,7 @@ fn metres(mm: f64) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use egui_kittest::{Harness, kittest::Queryable as _};
 
@@ -1745,6 +2239,26 @@ mod tests {
         theme::apply(&h.ctx);
         h.step();
         h
+    }
+
+    /// Open a project and look at every layer and mask.
+    pub fn look_at(p: Project, file: &Path) {
+        let mut h = harness();
+        h.state_mut().live = false;
+        h.state_mut().replace_project(p, Some(file.into()));
+        for i in 0..h.state().project.layers.len().min(5) {
+            h.state_mut().select_layer(i);
+            h.step();
+        }
+        h.state_mut().mode = Mode::Mask;
+        h.step();
+        for name in mask::names(&h.state().project.masks) {
+            if let Ok(m) = mask::load(&h.state().project.masks, &name) {
+                let canvas = h.state().project.canvas.clone();
+                h.state_mut().edit_mask(|to| *to = m.fitted(&canvas));
+            }
+        }
+        h.step();
     }
 
     fn settle(h: &mut Harness<'static, App>) {
@@ -1979,6 +2493,127 @@ mod tests {
         assert_eq!(h.state().project.layers[0].paths[0].len(), 5);
         h.state_mut().randomize();
         h.step();
+    }
+
+    fn pointer(h: &mut Harness<'static, App>, at: [f64; 2], down: Option<bool>) {
+        let a = h.state();
+        let rect = h.ctx.content_rect();
+        // The canvas starts below the toolbar and right of the left panel.
+        let origin = a.canvas_at + a.pan;
+        let pos = origin + vec2(at[0] as f32, at[1] as f32) * a.zoom;
+        assert!(rect.contains(pos));
+        h.event(egui::Event::PointerMoved(pos));
+        if let Some(pressed) = down {
+            h.event(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+        }
+        h.step();
+    }
+
+    #[test]
+    fn a_mask_is_painted_applied_saved_and_undone() {
+        let mut h = harness();
+        click(&mut h, "Generate");
+        settle(&mut h);
+        click(&mut h, "Mask");
+        let before = h.state().project.layers[0].paths.clone();
+        h.state_mut().masks.tool = Tool::Rectangle;
+        h.step();
+        pointer(&mut h, [60.0, 100.0], Some(true));
+        pointer(&mut h, [100.0, 140.0], None);
+        pointer(&mut h, [120.0, 160.0], Some(false));
+        let covered = h.state().project.mask.as_ref().unwrap().coverage();
+        assert!((covered - 3600.0 / (210.0 * 297.0)).abs() < 0.001, "{covered}");
+
+        // A brush stroke is one undo step, however many moves it has.
+        h.state_mut().masks.tool = Tool::Brush;
+        let steps = h.state().undo.len();
+        pointer(&mut h, [30.0, 200.0], Some(true));
+        for x in [40.0, 50.0, 60.0] {
+            pointer(&mut h, [x, 200.0], None);
+        }
+        pointer(&mut h, [60.0, 200.0], Some(false));
+        assert_eq!(h.state().undo.len(), steps + 1);
+        assert!(h.state().project.mask.as_ref().unwrap().coverage() > covered + 0.001);
+        h.state_mut().step_history(true);
+        assert_eq!(h.state().project.mask.as_ref().unwrap().coverage(), covered);
+
+        // Press, move and release within one frame.
+        let to = |a: &App, x: f32| a.canvas_at + a.pan + vec2(x, 200.0) * a.zoom;
+        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        let (from, end) = (to(h.state(), 30.0), to(h.state(), 60.0));
+        for e in [egui::Event::PointerMoved(from), button(from, true), egui::Event::PointerMoved(end), button(end, false)] {
+            h.event(e);
+        }
+        h.step();
+        assert!(h.state().project.mask.as_ref().unwrap().coverage() > covered + 0.001);
+        h.state_mut().step_history(true);
+
+        h.state_mut().masks.tool = Tool::Polygon;
+        for at in [[20.0, 200.0], [60.0, 200.0], [60.0, 240.0]] {
+            pointer(&mut h, at, Some(true));
+            pointer(&mut h, at, Some(false));
+        }
+        h.key_press(Key::Enter);
+        h.step();
+        let more = h.state().project.mask.as_ref().unwrap().coverage() - covered;
+        assert!((more - 800.0 / (210.0 * 297.0)).abs() < 0.001, "{more}");
+        h.state_mut().step_history(true);
+
+        h.state_mut().masks.name = "middle".into();
+        h.step();
+        click(&mut h, "Save mask");
+        click(&mut h, "Clear");
+        assert!(h.state().project.mask.is_none());
+        click(&mut h, "middle");
+        assert_eq!(h.state().project.mask.as_ref().unwrap().coverage(), covered);
+        click(&mut h, "Cut layer to mask");
+        settle(&mut h);
+        let paths = h.state().project.layers[0].paths.clone();
+        assert!(!paths.is_empty());
+        assert!(paths.iter().flatten().all(|p| p[0] > 59.7 && p[0] < 120.3 && p[1] > 99.7 && p[1] < 160.3));
+        h.state_mut().step_history(true);
+        assert_eq!(h.state().project.layers[0].paths, before);
+    }
+
+    #[test]
+    fn a_picture_is_separated_into_pens() {
+        let mut h = harness();
+        click(&mut h, "Generate");
+        settle(&mut h);
+        let drawing = h.state().project.layers[0].clone();
+        let ctx = h.ctx.clone();
+        let picture = Colour { w: 60, h: 60, data: (0..3600).map(|i| [[200, 30, 30], [20, 40, 160], [250, 250, 250]][i % 60 / 20]).collect() };
+        h.state_mut().set_source(&ctx, "test".into(), Arc::new(picture));
+        click(&mut h, "Separate");
+        click(&mut h, "Separate and draw");
+        settle(&mut h);
+        let layers = h.state().project.layers.clone();
+        assert_eq!(layers.len(), 4, "{}", h.state().status.text);
+        assert_eq!((&layers[0].id, &layers[0].paths), (&drawing.id, &drawing.paths));
+
+        // Again, with another generator for one colour only.
+        h.state_mut().select_layer(2);
+        h.state_mut().separation.generator = "Stipple".into();
+        h.step();
+        click(&mut h, "Redraw selected layer only");
+        settle(&mut h);
+        let new = &h.state().project.layers;
+        assert_eq!(new.len(), 4, "{}", h.state().status.text);
+        assert_eq!((&new[1].paths, &new[3].paths), (&layers[1].paths, &layers[3].paths));
+        assert_ne!(new[2].paths, layers[2].paths);
+        assert_eq!(new.iter().map(|l| &l.id).collect::<Vec<_>>(), layers.iter().map(|l| &l.id).collect::<Vec<_>>());
+
+        // A copy is a layer of its own and survives drawing the colours again.
+        let copy = h.state().project.layers[2].duplicate();
+        h.state_mut().project.layers.push(copy);
+        h.state_mut().select_layer(1);
+        h.state_mut().separation.method = "CMYK".into();
+        h.step();
+        click(&mut h, "Separate and draw");
+        settle(&mut h);
+        assert_eq!(h.state().project.layers.len(), 1 + 4 + 1);
+        h.state_mut().step_history(true);
+        assert_eq!(h.state().project.layers.len(), 5);
     }
 
     /// Showing settings must not alter them, or opening a file would redraw it.

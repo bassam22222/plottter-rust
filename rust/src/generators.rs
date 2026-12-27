@@ -202,6 +202,25 @@ fn seed(description: &str, visible_when: Option<Values>) -> Param {
     }
 }
 
+/// Bring numbers from a project back into the range of their controls. One absurd count would
+/// use up all the memory as soon as the layer is drawn again.
+pub fn tame(layer: &mut Layer) {
+    let Some(info) = &mut layer.generator_info else { return };
+    let info = if info.get("_generator_settings").is_some() { &mut info["_generator_settings"] } else { info };
+    let Some(g) = info["generator_name"].as_str().and_then(find) else { return };
+    let Some(values) = info.get_mut("params").and_then(Value::as_object_mut) else { return };
+    for p in g.params.iter().filter(|p| ["IntParam", "FloatParam"].contains(&p.kind.as_str())) {
+        let Some(v) = values.get(&p.name).and_then(Value::as_f64) else { continue };
+        // Some presets go past the end of the slider.
+        let known = g.presets.iter().filter_map(|q| q.params.get(&p.name)?.as_f64());
+        let (min, max) = known.fold((p.min, p.max), |(a, b), v| (a.min(v), b.max(v)));
+        if v < min || v > max {
+            let v = v.clamp(min, max);
+            values.insert(p.name.clone(), if p.kind == "IntParam" { (v as i64).into() } else { v.into() });
+        }
+    }
+}
+
 pub fn find(name: &str) -> Option<&'static Generator> {
     CATALOGUE.iter().find(|g| g.name.eq_ignore_ascii_case(name))
 }

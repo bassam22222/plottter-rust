@@ -68,6 +68,28 @@ impl Pcg64 {
         lo + (hi - lo) * self.random()
     }
 
+    /// `Generator.choice(n, size, replace=False)`.
+    pub fn sample(&mut self, n: usize, size: usize) -> Vec<usize> {
+        let (mut out, first) = if n > 10_000 && size > n / 50 {
+            ((0..n).collect::<Vec<_>>(), (n - size).max(1))
+        } else {
+            // Floyd's algorithm.
+            let mut seen = std::collections::HashSet::with_capacity(size);
+            let mut pick = |j: usize| {
+                let v = self.below(j as u32 + 1);
+                let v = if seen.contains(&v) { j } else { v };
+                seen.insert(v);
+                v
+            };
+            ((n - size..n).map(&mut pick).collect(), 1)
+        };
+        for i in (first..out.len()).rev() {
+            let j = self.below(i as u32 + 1);
+            out.swap(i, j);
+        }
+        out.split_off(out.len() - size)
+    }
+
     /// `Generator.integers(0, n)` for n from 1 to 2^32 - 1.
     pub fn below(&mut self, n: u32) -> usize {
         if n == 1 {

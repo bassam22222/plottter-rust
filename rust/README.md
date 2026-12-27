@@ -71,4 +71,16 @@ Differences from the Python app:
   A choice between numbers stays a number; the original turns it into text. On the command line, `--param sides=8`
   sets a variable of the sketch.
 
+- Separate: CMYK layers draw where there is ink. The original draws them where there is none, so black areas get no
+  black lines. One layer can be drawn again with another generator, also after opening the project later (with the
+  picture loaded). `--separate K-Means --colors 4` does the same on the command line.
+- Mask: lines are cut exactly at the edge; the original drops or keeps whole stretches between two points, so a long
+  straight line can cross a mask uncut. The brush marks the whole circle it shows and has no hardness, which made the
+  original's mark far smaller. Grow and shrink keep round corners round. Only saved masks are stored in the project.
+- Not ported: AI masks and AI separation, direct AxiDraw control, Mural export, plugins and some processing tools.
+
+Projects, pictures, models and sounds from others are treated as untrusted: `src/hostile.rs` feeds the app damaged and
+malicious ones (`ROUNDS=3000 cargo test --release hostile` for more of them). Sketches run in QuickJS without access to
+files or the network, with limits on time and memory.
+
 Where the bundled fonts come from, and their licences: `assets/fonts/SOURCES.md`.

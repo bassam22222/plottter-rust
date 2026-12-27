@@ -7,6 +7,8 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::mask::Mask;
+
 pub type Point = [f64; 2];
 pub type Polyline = Vec<Point>;
 
@@ -21,6 +23,19 @@ pub const PAPER_PRESETS: [(&str, f64, f64); 7] = [
 ];
 
 const GZIP_THRESHOLD_BYTES: usize = 1_000_000;
+/// Far above any real project, below what would fill the memory.
+const MAX_BYTES: u64 = 1 << 30;
+/// Ten times the longest paper there is a preset for.
+const MAX_PAGE_MM: f64 = 12_000.0;
+
+/// Open a file to read. Devices and pipes never end, so a path in a project must not lead to one.
+pub fn open_file(path: &Path) -> Result<std::fs::File, String> {
+    if path.metadata().map_err(|e| e.to_string())?.is_file() {
+        std::fs::File::open(path).map_err(|e| e.to_string())
+    } else {
+        Err("this is not a file".into())
+    }
+}
 
 fn yes() -> bool {
     true
@@ -120,7 +135,12 @@ impl Layer {
     }
 
     pub fn duplicate(&self) -> Self {
-        Self { id: new_id(), name: format!("{} copy", self.name), ..self.clone() }
+        let mut copy = Self { id: new_id(), name: format!("{} copy", self.name), ..self.clone() };
+        // Not one of the colours drawn together any more, or drawing those again would delete it.
+        if let Some(Value::Object(info)) = &mut copy.generator_info {
+            info.remove("_generator_run_id");
+        }
+        copy
     }
 }
 
@@ -137,11 +157,14 @@ pub struct Project {
     pub registration_marks: bool,
     #[serde(default = "corners")]
     pub reg_mark_style: String,
-    // Not edited here yet; carried through so saving never loses data.
     #[serde(default)]
     pub metadata: Map<String, Value>,
+    /// Saved masks: `[{"name", "data": base64 PNG}]`, see `mask`.
     #[serde(default = "no_masks")]
     pub masks: Value,
+    /// The mask being painted. Here so that undo covers it; only saved ones go into the file.
+    #[serde(skip)]
+    pub mask: Option<Arc<Mask>>,
 }
 
 fn no_masks() -> Value {
@@ -159,6 +182,7 @@ impl Default for Project {
             reg_mark_style: corners(),
             metadata: Map::new(),
             masks: no_masks(),
+            mask: None,
         }
     }
 }
@@ -178,16 +202,21 @@ impl Project {
     }
 
     pub fn load(path: &Path) -> Result<Self, String> {
-        let raw = std::fs::read(path).map_err(|e| e.to_string())?;
-        let raw = if raw.starts_with(&[0x1f, 0x8b]) {
+        let limited = |from: &mut dyn Read| {
             let mut out = Vec::new();
-            flate2::read::GzDecoder::new(&raw[..]).read_to_end(&mut out).map_err(|e| e.to_string())?;
-            out
-        } else {
-            raw
+            from.take(MAX_BYTES + 1).read_to_end(&mut out).map_err(|e| e.to_string())?;
+            if out.len() as u64 > MAX_BYTES { Err("the project is too large".to_string()) } else { Ok(out) }
         };
+        let raw = limited(&mut open_file(path)?)?;
+        // A small file can unpack to a thousand times its size.
+        let raw = if raw.starts_with(&[0x1f, 0x8b]) { limited(&mut flate2::read::GzDecoder::new(&raw[..]))? } else { raw };
         let mut project: Self = serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
         project.version = 1;
+        let c = &project.canvas;
+        let size = 1.0..=MAX_PAGE_MM;
+        if !size.contains(&c.width_mm) || !size.contains(&c.height_mm) || !(0.0..=MAX_PAGE_MM).contains(&c.margin_mm) {
+            return Err(format!("a page of {} x {} mm with a margin of {} mm makes no sense", c.width_mm, c.height_mm, c.margin_mm));
+        }
         Ok(project)
     }
 }

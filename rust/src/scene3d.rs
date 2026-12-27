@@ -271,6 +271,9 @@ impl Camera {
     }
 }
 
+/// More pieces than this take gigabytes; longer pieces are used instead.
+const MAX_PIECES: f64 = 5e6;
+
 pub struct Scene<'a> {
     pub shapes: Vec<&'a Shape>,
     pub camera: &'a Camera,
@@ -279,6 +282,22 @@ pub struct Scene<'a> {
     /// How long the pieces are that show or hide as a whole.
     pub step: f64,
     pub cancel: &'a AtomicBool,
+}
+
+/// The line in pieces about `step` long.
+fn cut(line: &[Vec3], step: f64) -> Vec<[Vec3; 2]> {
+    let mut out = Vec::new();
+    for w in line.windows(2) {
+        let d = sub(w[1], w[0]);
+        let l = length(d);
+        if l < 1e-10 {
+            continue;
+        }
+        let n = ((l / step) as usize).max(1);
+        let part = mul(d, 1.0 / n as f64);
+        out.extend((0..n).map(|k| [k, k + 1].map(|k| add(w[0], mul(part, k as f64)))));
+    }
+    out
 }
 
 /// A piece of a line and what became of it.
@@ -304,7 +323,10 @@ impl Scene<'_> {
             lines.iter().for_each(|l| self.camera.project(l, &mut out[0]));
             return out;
         };
-        let cut: Vec<Vec<[Vec3; 2]>> = lines.par_iter().filter(|l| !self.camera.misses(l)).map(|l| self.cut(l)).collect();
+        let lines: Vec<&Line3> = lines.par_iter().filter(|l| !self.camera.misses(l)).collect();
+        let total = lines.iter().flat_map(|l| l.windows(2)).map(|w| length(sub(w[1], w[0]))).sum::<f64>();
+        let step = self.step.max(total / MAX_PIECES);
+        let cut: Vec<Vec<[Vec3; 2]>> = lines.par_iter().map(|l| cut(l, step)).collect();
         let stride = if cut.iter().map(Vec::len).sum::<usize>() > 200 { stride } else { 1 };
         let seen: Vec<Vec<Piece>> = cut.into_par_iter().map(|pieces| {
             if self.cancel.load(Relaxed) {
@@ -312,9 +334,9 @@ impl Scene<'_> {
             }
             let visible = |i: usize| {
                 let middle = mul(add(pieces[i][0], pieces[i][1]), 0.5);
-                let to = sub(add(middle, mul(lift, self.step * 0.1)), self.camera.eye);
+                let to = sub(add(middle, mul(lift, step * 0.1)), self.camera.eye);
                 let far = length(to);
-                far >= EPSILON && !self.blocked(self.camera.eye, mul(to, 1.0 / far), (far - self.step * 0.5).max(EPSILON))
+                far >= EPSILON && !self.blocked(self.camera.eye, mul(to, 1.0 / far), (far - step * 0.5).max(EPSILON))
             };
             let mut shown = vec![false; pieces.len()];
             let mut tested: Vec<usize> = (0..pieces.len()).step_by(stride).collect();
@@ -326,7 +348,7 @@ impl Scene<'_> {
                 }
             }
             let look = |(p, shown): ([Vec3; 2], bool)| {
-                let dark = |l: Vec3| self.blocked(add(mul(add(p[0], p[1]), 0.5), mul(l, self.step * 0.5)), l, 1e9);
+                let dark = |l: Vec3| self.blocked(add(mul(add(p[0], p[1]), 0.5), mul(l, step * 0.5)), l, 1e9);
                 (p, if !shown { Look::Hidden } else if light.is_some_and(dark) { Look::Shaded } else { Look::Lit })
             };
             pieces.iter().copied().zip(shown).map(look).collect()
@@ -341,28 +363,13 @@ impl Scene<'_> {
                 line.clear();
             };
             for (p, _) in seen.iter().flatten().filter(|p| p.1 == look) {
-                if line.last().is_none_or(|e| length(sub(p[0], *e)) >= self.step * 0.01) {
+                if line.last().is_none_or(|e| length(sub(p[0], *e)) >= step * 0.01) {
                     finish(&mut line);
                     line.push(p[0]);
                 }
                 line.push(p[1]);
             }
             finish(&mut line);
-        }
-        out
-    }
-
-    fn cut(&self, line: &[Vec3]) -> Vec<[Vec3; 2]> {
-        let mut out = Vec::new();
-        for w in line.windows(2) {
-            let d = sub(w[1], w[0]);
-            let l = length(d);
-            if l < 1e-10 {
-                continue;
-            }
-            let n = ((l / self.step) as usize).max(1);
-            let part = mul(d, 1.0 / n as f64);
-            out.extend((0..n).map(|k| [k, k + 1].map(|k| add(w[0], mul(part, k as f64)))));
         }
         out
     }
