@@ -111,6 +111,7 @@ Changes are welcome. Fork the repository, make a branch, and open a pull request
 
 - `src/generators/` has one file per generator; `src/generators.rs` lists them. `src/app.rs` is the interface.
 - Run `cargo test --release` before you send a change. Every preset of every generator is drawn there.
+- [ROADMAP.md](ROADMAP.md) says what comes next.
 - Good places to start: what is listed above as not ported, trying the app on Windows or macOS, and plotting with it.
 
 ## Licence
