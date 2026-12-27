@@ -1,0 +1,51 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod app;
+mod cli;
+mod contour;
+mod export;
+mod expr;
+mod font;
+mod generators;
+mod gl_canvas;
+mod mesh;
+mod model;
+mod noise;
+mod optimize;
+mod osm;
+mod paths;
+mod raster;
+mod rng;
+mod scene3d;
+mod signal;
+mod strokes;
+mod theme;
+
+use eframe::egui;
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let result = match args.first() {
+        Some(a) if a.starts_with('-') => cli::run(&args),
+        file => {
+            let file = file.map(std::path::PathBuf::from);
+            let options = eframe::NativeOptions {
+                viewport: egui::ViewportBuilder::default()
+                    .with_app_id("plottter")
+                    .with_inner_size([1360.0, 860.0])
+                    .with_min_inner_size([960.0, 600.0])
+                    .with_drag_and_drop(true),
+                multisampling: 4,
+                ..Default::default()
+            };
+            let start = move |cc: &eframe::CreationContext<'_>| -> Result<Box<dyn eframe::App>, _> {
+                Ok(Box::new(app::App::new(&cc.egui_ctx, file.as_deref())))
+            };
+            eframe::run_native("Plottter", options, Box::new(start)).map_err(|e| e.to_string())
+        }
+    };
+    if let Err(e) = result {
+        eprintln!("Error: {e}");
+        std::process::exit(1);
+    }
+}

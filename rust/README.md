@@ -1,0 +1,74 @@
+# Plottter in Rust
+
+A native rewrite of the Python app in the parent folder. It opens and saves the same
+`.plottter` projects.
+
+```bash
+cargo run --release                 # open the app
+cargo run --release -- --help       # command line
+cargo test --release
+```
+
+Ported generators: Parametric Curves, Polar Curves, Modular Multiplication, Hatching,
+Flow Image, Line Integral Convolution, Circular Scribble, Mosaic Hatching, Sketch,
+XDoG, Coherent Lines (FDoG), Tonal Art Maps (TAM), Edge Detect, Contour Lines,
+Hedcut, Stipple, Scanline Halftone, Dot Grid, Dot Grid Halftone, Voronoi / Delaunay, Flow Field,
+Spiral, Concentric Rings, Geometric Grid, L-System / Fractal, Grid Pattern,
+Penrose Tiling, Pixel Art, ASCII Art,
+Text, Calligraphy, Audio Waveform, 3D Scene, Mesh Slicer,
+Map, TurtleToy. That is all 36 of them.
+
+`assets/generators.json` holds every generator's parameters and presets. Regenerate it with
+`../.venv/bin/python tools/dump_schema.py assets/generators.json`. `tools/parity.py`
+compares a ported generator with the Python original, point by point. Sketch is random by design,
+so `tools/ink_similarity.py` compares where the ink lands instead.
+
+Differences from the Python app:
+
+- Sketch has a Random Seed; the original draws a different sketch on every run. It follows
+  the original's numba code path. Without numba the original draws far fewer lines.
+- Superpixel cells use a built-in SLIC, not compared with scikit-image yet.
+- Contour Lines, FMM mode: contours follow what the original draws without scikit-image. With it,
+  the original traces the travel-time field directly instead of an 8-bit copy.
+- Stipple, single line: a different and shorter route through the same dots.
+- Dot Grid and Geometric Grid: noise seeds repeat every 256. Above that the original's noise library reads
+  unrelated memory.
+- Voronoi / Delaunay: the frame around the cells is always complete. In the original, rounding
+  drops random pieces of it.
+- Spiral: Brightness, Contrast, Blur and Invert work; the original shows them but ignores them.
+  Blur starts at 0 so that the presets still draw the same. As in the original, the spiral runs
+  past the paper to reach the corners of the picture; press Clip (or pass `--clip`) before plotting.
+- Pixel Art draws one layer per colour. Drawing again replaces the whole set and keeps hidden colours
+  hidden; Clip, Optimize and Simplify work on the whole set. With Fit the grid stays on the page (the
+  original fills the width and lets tall pictures run off the bottom, as Stretch does here).
+- ASCII Art: Random rotation has a seed, so a drawing can be repeated.
+- Auto contrast works on the colours before they become grey, as in the original.
+- Text: accented letters that a font builds from parts (é, ñ) are drawn; the original leaves them out.
+  Curves in the three Custom fonts are smooth. Only installed fonts can be used: the original downloads
+  missing ones from Google Fonts.
+- Text and Calligraphy: Arabic is joined up and runs from right to left, also mixed with Latin words. The bundled
+  fonts have no Arabic letters, so single strokes are traced from the middle of Noto Naskh Arabic's.
+- Calligraphy: letters are evenly spaced; the original shifts each one by half its width.
+- Audio Waveform reads 24-bit WAV files too. Contour draws smooth level lines, as the original does with
+  `scikit-image` installed. Formats other than WAV need `ffmpeg`, as in the original.
+
+- 3D Scene: cones, cylinders and terrain hide lines with their real surface. The original treats them as
+  boxes, which hides all or most of their own lines. Terrain, shards and shaded spheres can be hatched too.
+  Hatching runs on across a flat side instead of restarting in every triangle, and leaves out triangles
+  that the rest of the model hides. Lines that leave the page and come back are drawn whole.
+- 3D layers: drawing one draws the others again, since they share a camera and hide each other.
+  A model is scaled to fit when it is loaded; the original draws it in file units, usually far off the page.
+- On the command line, `--param camera.azimuth=60` and so on set the camera.
+
+- Map: the requested area fills the page. In the original, one long road that leaves the area can shrink the map to
+  a seventh; Frame: All data does the same here. Outlines of islands and courtyards are drawn too. Arabic names are
+  written properly, and names in letters that no bundled font has fall back to English. Downloads go through `curl`
+  and are kept in `~/.plottter/maps`, where the Python app finds them as well. All streets gets its own copy; the
+  original shows the standard streets again if those were downloaded before.
+
+- TurtleToy runs sketches in QuickJS, like the original (`rquickjs`). The time limit also covers code outside `walk()`,
+  where the original hangs on an endless loop, and memory is limited. Mistakes are reported with their line number.
+  A choice between numbers stays a number; the original turns it into text. On the command line, `--param sides=8`
+  sets a variable of the sketch.
+
+Where the bundled fonts come from, and their licences: `assets/fonts/SOURCES.md`.
