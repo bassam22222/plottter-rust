@@ -30,6 +30,10 @@ from plottter.generators.base import (
     Preset,
 )
 from plottter.models import Canvas, Polyline
+from plottter.circular_scribble.config.schema import CircularScribbleConfig
+from plottter.circular_scribble.core.engine import CircularScribbleEngine
+from plottter.circular_scribble.core.types import PreprocessedImage
+from plottter.circular_scribble.utils.spatial_hash import SpatialHashGrid
 
 
 # ---------------------------------------------------------------------------
@@ -79,6 +83,7 @@ def _tone_aware_sample(
     )  # shape: (h, w), values in [min_spacing_px, max_spacing_px]
 
     points: list[tuple[float, float]] = []
+    grid = SpatialHashGrid(max(1.0, min_spacing_px / math.sqrt(2.0)))
 
     # Step size for the scanline sweep — use min_spacing so we don't miss any
     # potential seed point.
@@ -101,17 +106,8 @@ def _tone_aware_sample(
             ipy = int(py)
             excl = float(radius_map[ipy, ipx])
 
-            # Check if any existing point is within the exclusion radius.
-            # We use an early-exit loop; a scanline sweep already limits
-            # candidates to O(1/min_spacing²) per cell.
-            too_close = False
-            for qx, qy in reversed(points):
-                dx = px - qx
-                dy = py - qy
-                if dx * dx + dy * dy < excl * excl:
-                    too_close = True
-                    break
-            if not too_close:
+            if not grid.has_collision((px, py), excl):
+                grid.add((px, py))
                 points.append((px, py))
 
     return points
@@ -1274,58 +1270,6 @@ class CircularScribbleGenerator(Generator):
         if progress_callback:
             progress_callback(5)
 
-        # Seeded RNG for reproducibility
-        seed = int(params.get("seed", 42))
-        rng = _random.Random(seed)
-
-        # --- Step 1: Tone-aware sampling ---
-        seed_pts_px = _tone_aware_sample(gray, min_spacing_px, max_spacing_px, rng)
-
-        if progress_callback:
-            progress_callback(20)
-
-        if cancelled_callback and cancelled_callback():
-            return []
-
-        if not seed_pts_px:
-            return []
-
-        # --- Step 2: Build tracing path ---
-        grid_size = max(1, int(params.get("path_grid_size", 10)))
-
-        # Nested progress reporting for the merge step (20→70%)
-        def _merge_progress(pct: int) -> None:
-            if progress_callback:
-                progress_callback(20 + int(pct * 0.5))
-
-        tracing_path_px = _build_tracing_path(
-            seed_pts_px,
-            img_w,
-            img_h,
-            grid_size,
-            progress_callback=_merge_progress,
-            cancelled_callback=cancelled_callback,
-        )
-
-        if not tracing_path_px:
-            return []
-
-        if cancelled_callback and cancelled_callback():
-            return []
-
-        if progress_callback:
-            progress_callback(70)
-
-        # --- Step 3: Hermite smoothing (in pixel space) ---
-        smoothed_px = _hermite_smooth(tracing_path_px, steps=10)
-
-        if cancelled_callback and cancelled_callback():
-            return []
-
-        if progress_callback:
-            progress_callback(72)
-
-        # --- Step 4: Circular scribble synthesis (in pixel space) ---
         min_radius_mm = float(params.get("min_radius_mm", 0.5))
         max_radius_mm = float(params.get("max_radius_mm", 5.0))
         min_speed_mm = float(params.get("min_speed", 0.5))
@@ -1344,55 +1288,53 @@ class CircularScribbleGenerator(Generator):
         min_speed_px = max(0.05, min_speed_mm * px_per_mm)
         max_speed_px = max(min_speed_px + 0.05, max_speed_mm * px_per_mm)
 
-        # --- Edge-aware radius reduction (Task 25.4) ---
-        # Precompute a Canny edge map and distance transform so the synthesis
-        # inner loop can look up the distance to the nearest edge in O(1).
+        seed = int(params.get("seed", 42))
         edge_sensitivity = float(params.get("edge_sensitivity", 0.7))
-        edge_dist_map: np.ndarray | None = None
-
-        if edge_sensitivity > 0.0:
-            edge_low = int(params.get("edge_low", 50))
-            edge_high = int(params.get("edge_high", 150))
-            try:
-                import cv2 as _cv2_edge
-                edges = _cv2_edge.Canny(gray, edge_low, edge_high)
-                # distanceTransform requires a binary mask where 0 = obstacle
-                # (edge pixel), non-zero = free.  Invert the edge map so edge
-                # pixels (255) become 0 and background pixels (0) become 255.
-                not_edges = _cv2_edge.bitwise_not(edges)
-                edge_dist_map = _cv2_edge.distanceTransform(
-                    not_edges, _cv2_edge.DIST_L2, 5
-                )
-            except ImportError:
-                pass  # OpenCV unavailable — edge awareness disabled silently
-
-        # --- Orientation variation and background skip (Task 25.5) ---
         orientation_strength = float(params.get("orientation_strength", 0.3))
         orientation_strength = max(0.0, min(1.0, orientation_strength))
         skip_background = bool(params.get("skip_background", False))
+        grid_size = max(1, int(params.get("path_grid_size", 10)))
 
-        # Nested progress callback: synthesis covers 72 → 95 %
-        def _synth_progress(pct: int) -> None:
-            if progress_callback:
-                progress_callback(72 + int(pct * 0.23))
-
-        scribble_pts_px = _synthesize_scribbles(
-            smoothed_px,
-            gray,
-            min_radius_px=min_radius_px,
-            max_radius_px=max_radius_px,
-            min_speed_px=min_speed_px,
-            max_speed_px=max_speed_px,
-            angle_step_deg=angle_step_deg,
-            tone_gamma=tone_gamma,
-            seed=seed,
-            edge_dist_map=edge_dist_map,
-            edge_sensitivity=edge_sensitivity,
-            orientation_strength=orientation_strength,
-            skip_background=skip_background,
-            progress_callback=_synth_progress,
-            cancelled_callback=cancelled_callback,
+        # The production engine operates in image space.  The existing GUI
+        # parameters are in millimetres, so convert them to pixel units using
+        # the fitted image rectangle selected above.
+        approx_samples = int(
+            np.clip(
+                (img_w * img_h) / max(min_spacing_px * min_spacing_px * 1.7, 1.0),
+                80,
+                9000,
+            )
         )
+        cfg = CircularScribbleConfig(seed=seed)
+        cfg.preprocess.resize_longest_side = max(img_w, img_h)
+        cfg.features.edge_low = int(params.get("edge_low", 50))
+        cfg.features.edge_high = int(params.get("edge_high", 150))
+        cfg.flow.feature_weight = max(0.0, min(1.0, edge_sensitivity))
+        cfg.tone.min_radius_px = min_radius_px
+        cfg.tone.max_radius_px = max_radius_px
+        cfg.tone.min_spacing_px = min_spacing_px
+        cfg.tone.max_spacing_px = max_spacing_px
+        cfg.tone.min_speed_px = min_speed_px
+        cfg.tone.max_speed_px = max_speed_px
+        cfg.tone.density_gamma = max(0.05, tone_gamma)
+        cfg.tone.radius_gamma = max(0.05, tone_gamma * 0.72)
+        cfg.sampling.target_samples = approx_samples
+        cfg.sampling.edge_rejection_weight = max(0.0, min(1.0, edge_sensitivity))
+        cfg.scribble.angle_step_deg = angle_step_deg
+        cfg.scribble.flow_weight = orientation_strength
+        cfg.scribble.noise_weight = 0.08 + 0.12 * orientation_strength
+        cfg.scribble.radial_jitter = 0.08 + 0.08 * orientation_strength
+        cfg.scribble.skip_background = skip_background
+        cfg.optimization.grid_size = grid_size
+
+        if cancelled_callback and cancelled_callback():
+            return []
+        if progress_callback:
+            progress_callback(18)
+
+        engine = CircularScribbleEngine(cfg)
+        preprocessed = PreprocessedImage(gray=gray, source_shape=gray.shape[:2], scale=1.0)
+        scribble_pts_px = engine.generate_from_preprocessed(preprocessed)
 
         if not scribble_pts_px:
             return []
