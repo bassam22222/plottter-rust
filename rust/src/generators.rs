@@ -265,6 +265,10 @@ impl Generator {
 }
 
 impl Param {
+    /// To fill in with `..`.
+    pub fn blank() -> Self {
+        Self { default: Value::Null, randomizable: false, max: 0.0, ..seed("", None) }
+    }
     pub fn visible(&self, values: &Values) -> bool {
         self.visible_when.iter().flatten().all(|(k, allowed)| {
             allowed.as_array().is_none_or(|a| values.get(k).is_some_and(|v| a.contains(v)))

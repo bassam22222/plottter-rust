@@ -17,6 +17,7 @@ use crate::gl_canvas::{Draw, GlCanvas, View};
 use crate::model::{Canvas, Layer, PAPER_PRESETS, Polyline, Project};
 use crate::raster::{Colour, Raster};
 use crate::mask::{self, Brush, Mask};
+use crate::tools::{self, TOOLS, Tool as Rework};
 use crate::{optimize, separate, theme};
 
 const UNDO_LIMIT: usize = 100;
@@ -109,6 +110,25 @@ struct MaskTools {
     stale: bool,
 }
 
+/// The window with the tools. What they do shows on the page until it is kept or cancelled.
+struct Workshop {
+    tool: &'static Rework,
+    values: HashMap<&'static str, Values>,
+    /// The layers as they were when the window opened. `None` while it is closed.
+    before: Option<Vec<(String, Arc<Vec<Polyline>>)>>,
+    /// The page shows an older setting.
+    due: bool,
+    applied: bool,
+}
+
+/// What happens to drawings when the page changes.
+#[derive(Clone, Copy, PartialEq)]
+enum Resize {
+    Keep,
+    Fit,
+    Stretch,
+}
+
 struct Source {
     name: String,
     raw: Arc<Colour>,
@@ -153,6 +173,8 @@ pub struct App {
     mode: Mode,
     separation: separate::Settings,
     masks: MaskTools,
+    workshop: Workshop,
+    resize: Resize,
     live: bool,
     live_due: bool,
     source: Option<Source>,
@@ -223,6 +245,8 @@ impl App {
                 texture: None,
                 stale: true,
             },
+            workshop: Workshop { tool: &TOOLS[0], values: HashMap::new(), before: None, due: false, applied: false },
+            resize: Resize::Keep,
             live: true,
             live_due: false,
             source: None,
@@ -613,6 +637,98 @@ impl App {
         });
     }
 
+    fn open_workshop(&mut self) {
+        let layers = self.set(self.selected).into_iter().map(|i| &self.project.layers[i]);
+        let before: Vec<_> = layers.filter(|l| !l.locked && !l.paths.is_empty() && l.name != map::CREDIT_LAYER).map(|l| (l.id.clone(), l.paths.clone())).collect();
+        if self.layer().is_some_and(|l| l.locked) {
+            return self.error("This layer is locked. Unlock it or pick another layer.");
+        }
+        if before.is_empty() {
+            return self.error("This layer is empty. Generate something first.");
+        }
+        self.cancel_job();
+        self.live_step = None;
+        self.workshop.before = Some(before);
+        (self.workshop.due, self.workshop.applied) = (true, false);
+    }
+
+    fn close_workshop(&mut self, keep: bool) {
+        self.cancel_job();
+        if !keep && self.workshop.applied {
+            self.step_history(true);
+            self.redo.pop();
+        }
+        self.live_step = None;
+        self.workshop.before = None;
+    }
+
+    fn workshop_window(&mut self, ctx: &egui::Context) {
+        let Some(before) = self.workshop.before.clone() else { return };
+        // Always from the lines as they were, so that a setting can go back.
+        let nearly = self.job.as_ref().is_some_and(|j| j.started.elapsed().as_millis() < 300);
+        if self.workshop.due && !nearly {
+            self.workshop.due = false;
+            let tool = self.workshop.tool;
+            let values = self.workshop.values.entry(tool.name).or_insert_with(|| tool.defaults()).clone();
+            let lines = before.clone();
+            self.start(ctx, tool.name.into(), None, true, move |cancel, _| {
+                let mut out = Vec::new();
+                for (id, paths) in lines {
+                    if cancel.load(Relaxed) {
+                        break;
+                    }
+                    out.push((id, tool.run(&paths, &values)));
+                }
+                Ok(Drawn::Paths(out))
+            });
+        }
+        let (mut keep, mut cancel) = (false, false);
+        let at = self.canvas_at + vec2(16.0, 16.0);
+        egui::Window::new("Tools").collapsible(false).resizable(false).default_pos(at).default_width(280.0).show(ctx, |ui| {
+            ui.set_width(280.0);
+            ui.horizontal_wrapped(|ui| {
+                for t in TOOLS.iter() {
+                    if ui.selectable_label(self.workshop.tool.name == t.name, t.name).on_hover_text(t.about).clicked() {
+                        self.workshop.tool = t;
+                        self.workshop.due = true;
+                    }
+                }
+            });
+            ui.separator();
+            let tool = self.workshop.tool;
+            ui.label(RichText::new(tool.about).small().color(theme::MUTED));
+            let values = self.workshop.values.entry(tool.name).or_insert_with(|| tool.defaults());
+            for p in tool.params.iter() {
+                if p.visible(values) && ui.push_id(tool.name, |ui| param_widget(ui, p, values)).inner {
+                    self.workshop.due = true;
+                }
+            }
+            ui.add_space(6.0);
+            let count = |all: &mut dyn Iterator<Item = &Arc<Vec<Polyline>>>| {
+                let (mut n, mut mm) = (0, 0.0);
+                for l in all.flat_map(|p| p.iter()) {
+                    (n, mm) = (n + 1, mm + tools::length(l));
+                }
+                format!("{} paths, {}", group(n), metres(mm))
+            };
+            let busy = self.job.is_some() || self.workshop.due;
+            let text = if self.workshop.applied && !busy {
+                let now = self.project.layers.iter().filter(|l| before.iter().any(|b| b.0 == l.id)).map(|l| &l.paths);
+                format!("Before: {}\nNow: {}", count(&mut before.iter().map(|b| &b.1)), count(&mut now.into_iter()))
+            } else {
+                "Working...\n".into()
+            };
+            ui.label(RichText::new(text).small().color(theme::MUTED));
+            ui.horizontal(|ui| {
+                keep = ui.add_enabled(!busy, egui::Button::new(RichText::new("Keep").color(theme::ON_ACCENT)).fill(theme::ACCENT)).clicked();
+                cancel = ui.button("Cancel changes").on_hover_text("Esc").clicked() || ui.input(|i| i.key_pressed(Key::Escape));
+            });
+        });
+        if keep || cancel {
+            self.close_workshop(keep);
+        }
+    }
+
     /// Split the picture into layers and draw them, or draw only the selected one again.
     fn separate(&mut self, ctx: &egui::Context, only: bool) {
         let Some(s) = &self.source else { return self.error("Load an image first.") };
@@ -701,7 +817,7 @@ impl App {
         // Let a quick preview finish, or a steady drag would restart it forever and show nothing.
         let nearly = self.job.as_ref().is_some_and(|j| j.live && j.started.elapsed().as_millis() < 300);
         // The preview belongs to the Draw panel.
-        self.live_due &= self.mode == Mode::Draw;
+        self.live_due &= self.mode == Mode::Draw && self.workshop.before.is_none();
         if self.live_due && self.live && !nearly {
             self.live_due = false;
             // Never let a preview overwrite art made some other way; that takes a Generate click.
@@ -754,6 +870,10 @@ impl App {
                 let (before, after) = both(&|p| p.iter().map(Vec::len).sum::<usize>() as f64);
                 format!("{} points to {} in {secs:.2} s", group(before as usize), group(after as usize))
             }
+            l if tools::find(l).is_some() => {
+                let (before, after) = both(&|p| p.len() as f64);
+                format!("{l}: {} paths to {}", group(before as usize), group(after as usize))
+            }
             l if count == 0 => format!("{l} drew nothing with these settings."),
             l => format!("{l}: {} paths in {secs:.2} s", group(count)),
         };
@@ -761,6 +881,7 @@ impl App {
             self.checkpoint();
         }
         self.live_step = job.live.then(|| job.layer.clone());
+        self.workshop.applied = self.workshop.before.is_some();
         self.dirty = true;
         self.keep_view(job.view);
         for (i, paths) in drawn {
@@ -837,12 +958,25 @@ impl App {
             self.confirm = Some(Pending::Quit);
         }
         let bar = egui::Frame::new().fill(theme::PANEL).inner_margin(8);
-        egui::Panel::top("toolbar").frame(bar).show(ui, |ui| self.toolbar(ui));
+        // The layers must stay as they are while a tool shows its work.
+        let free = self.workshop.before.is_none();
+        let off = move |ui: &mut Ui| if !free { ui.disable() };
+        egui::Panel::top("toolbar").frame(bar).show(ui, |ui| {
+            off(ui);
+            self.toolbar(ui)
+        });
         egui::Panel::bottom("status").frame(bar).show(ui, |ui| self.status_bar(ui));
-        egui::Panel::left("generate").frame(bar.inner_margin(12)).default_size(320.0).size_range(290.0..=440.0).show(ui, |ui| self.left_panel(ui));
-        egui::Panel::right("layers").frame(bar.inner_margin(12)).default_size(270.0).size_range(250.0..=380.0).show(ui, |ui| self.layer_panel(ui));
+        egui::Panel::left("generate").frame(bar.inner_margin(12)).default_size(320.0).size_range(290.0..=440.0).show(ui, |ui| {
+            off(ui);
+            self.left_panel(ui)
+        });
+        egui::Panel::right("layers").frame(bar.inner_margin(12)).default_size(270.0).size_range(250.0..=380.0).show(ui, |ui| {
+            off(ui);
+            self.layer_panel(ui)
+        });
         egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG)).show(ui, |ui| self.canvas(ui));
         self.dialogs(&ctx);
+        self.workshop_window(&ctx);
 
         let title = format!("{}{} - Plottter", self.project.name, if self.dirty { " *" } else { "" });
         if title != self.title {
@@ -852,7 +986,7 @@ impl App {
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        if self.confirm.is_some() || self.export_open {
+        if self.confirm.is_some() || self.export_open || self.workshop.before.is_some() {
             return;
         }
         let hit = |s: KeyboardShortcut| ctx.input_mut(|i| i.consume_shortcut(&s));
@@ -943,6 +1077,9 @@ impl App {
             }
             ui.add(egui::DragValue::new(&mut self.simplify_mm).range(0.01..=2.0).speed(0.01).suffix(" mm"))
                 .on_hover_text("Simplify tolerance");
+            if ui.add_enabled(!busy, egui::Button::new("Tools")).on_hover_text("Merge, weld, smooth, offset, taper and brushes").clicked() {
+                self.open_workshop();
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.button("Fit page").on_hover_text("F, or double-click the canvas").clicked() {
                     self.fitted = true;
@@ -1479,6 +1616,24 @@ impl App {
                     d.pick_file().map(Picked::Image)
                 });
             }
+            let drawn: Vec<_> = self.project.layers.iter().filter(|l| !l.paths.is_empty()).map(|l| (l.name.clone(), l.paths.clone())).collect();
+            ui.add_enabled_ui(!drawn.is_empty(), |ui| {
+                let menu = ui.menu_button("From layer", |ui| {
+                    for (name, paths) in drawn {
+                        if ui.button(&name).clicked() {
+                            match tools::picture(&paths, &self.project.canvas) {
+                                Some(img) => {
+                                    self.set_source(&ctx, name, Arc::new(img));
+                                    self.live_due = true;
+                                }
+                                None => self.error("The margins leave no room for a picture."),
+                            }
+                            ui.close();
+                        }
+                    }
+                });
+                menu.response.on_hover_text("Use a drawing as the picture to draw from");
+            });
             match &self.source {
                 Some(s) => ui.add(egui::Label::new(&s.name).truncate()),
                 None => ui.label(RichText::new("No image loaded").color(theme::MUTED)),
@@ -1563,6 +1718,18 @@ impl App {
     fn layer_panel(&mut self, ui: &mut Ui) {
         let label = ui.heading("Page").id;
         ui.horizontal(|ui| self.page_controls(ui, label));
+        if self.project.layers.iter().any(|l| !l.paths.is_empty()) {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Drawings").color(theme::MUTED)).on_hover_text("What happens to them when you change the page");
+                for (value, label, tip) in [
+                    (Resize::Keep, "Keep size", "They stay where they are"),
+                    (Resize::Fit, "Fit", "They grow or shrink with the page"),
+                    (Resize::Stretch, "Stretch", "They fill the new page, out of proportion if need be"),
+                ] {
+                    ui.selectable_value(&mut self.resize, value, label).on_hover_text(tip);
+                }
+            });
+        }
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             ui.heading("Layers");
@@ -1654,11 +1821,25 @@ impl App {
         }
         if let Some(n) = new.filter(|n| n != c) {
             let resized = n.width_mm != c.width_mm;
+            let change = (self.resize != Resize::Keep).then(|| tools::page_change(c, &n, self.resize == Resize::Stretch)).flatten();
             if self.live_step.as_deref() != Some("page") {
                 self.checkpoint();
                 self.live_step = Some("page".into());
             }
             self.project.canvas = n;
+            for l in self.project.layers.iter_mut().filter(|_| change.is_some()) {
+                let to = change.expect("just checked");
+                l.paths = Arc::new(tools::moved(&l.paths, to));
+                // So that drawing it again puts it in the same place.
+                let params = l.generator_info.as_mut().and_then(|i| i.get_mut("params")).and_then(Value::as_object_mut);
+                if let Some(params) = params {
+                    for (k, by) in [("x_offset_mm", to[0]), ("y_offset_mm", to[1])] {
+                        if let Some(v) = params.get(k).and_then(Value::as_f64).filter(|v| *v != 0.0) {
+                            params.insert(k.into(), (v * by).into());
+                        }
+                    }
+                }
+            }
             self.dirty = true;
             self.fitted |= resized;
         }
@@ -1974,6 +2155,17 @@ impl App {
                         ui.label("One file and pen number per layer");
                         ui.end_row();
                     }
+                    Format::Mural => {
+                        ui.label("Between the pins");
+                        ui.add(egui::DragValue::new(&mut s.pin_distance).range(100.0..=5000.0).speed(5.0).suffix(" mm"));
+                        ui.end_row();
+                        ui.label("Drawing width");
+                        ui.label(format!("{:.0} mm", export::mural_width(s)));
+                        ui.end_row();
+                        ui.label("Layers");
+                        ui.label("One file per layer");
+                        ui.end_row();
+                    }
                     Format::Gcode => {
                         for (label, v, max, unit) in [
                             ("Travel speed", &mut s.travel_speed, 30000, " mm/min"),
@@ -1987,6 +2179,9 @@ impl App {
                         }
                     }
                 });
+                if let Some(trouble) = export::mural_trouble(&self.project, &self.export_settings).filter(|_| self.format == Format::Mural) {
+                    ui.label(RichText::new(trouble).color(theme::DANGER));
+                }
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     go = ui.add(egui::Button::new(RichText::new("Choose file").color(theme::ON_ACCENT)).fill(theme::ACCENT)).clicked();
@@ -2573,6 +2768,50 @@ pub mod tests {
         assert!(paths.iter().flatten().all(|p| p[0] > 59.7 && p[0] < 120.3 && p[1] > 99.7 && p[1] < 160.3));
         h.state_mut().step_history(true);
         assert_eq!(h.state().project.layers[0].paths, before);
+    }
+
+    #[test]
+    fn tools_show_their_work_until_kept_or_cancelled() {
+        let mut h = harness();
+        click(&mut h, "Generate");
+        settle(&mut h);
+        let before = h.state().project.layers[0].paths.clone();
+        let steps = h.state().undo.len();
+        click(&mut h, "Tools");
+        click(&mut h, "Offset");
+        settle(&mut h);
+        assert!(h.state().project.layers[0].paths.len() > before.len());
+        // Another setting starts from the first lines again.
+        h.state_mut().workshop.values.get_mut("Offset").unwrap().insert("include_original".into(), false.into());
+        h.state_mut().workshop.due = true;
+        h.step();
+        settle(&mut h);
+        assert!(!h.state().project.layers[0].paths.contains(&before[0]));
+        assert_eq!(h.state().undo.len(), steps + 1);
+        click(&mut h, "Cancel changes");
+        assert_eq!((&h.state().project.layers[0].paths, h.state().undo.len(), h.state().redo.len()), (&before, steps, 0));
+
+        click(&mut h, "Tools");
+        click(&mut h, "Dots");
+        settle(&mut h);
+        click(&mut h, "Keep");
+        assert!(h.state().workshop.before.is_none());
+        assert_ne!(h.state().project.layers[0].paths, before);
+        h.state_mut().step_history(true);
+        assert_eq!(h.state().project.layers[0].paths, before);
+    }
+
+    #[test]
+    fn drawings_follow_the_page() {
+        let mut h = harness();
+        click(&mut h, "Generate");
+        settle(&mut h);
+        click(&mut h, "Fit");
+        click(&mut h, "Portrait");
+        let a = h.state().project.canvas.drawing_area();
+        assert_eq!(h.state().project.canvas.width_mm, 297.0);
+        let all = h.state().project.layers[0].paths.clone();
+        assert!(all.iter().flatten().all(|p| p[0] >= a[0] - 1e-6 && p[1] >= a[1] - 1e-6 && p[0] <= a[2] + 1e-6 && p[1] <= a[3] + 1e-6));
     }
 
     #[test]

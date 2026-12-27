@@ -24,6 +24,7 @@ mod separate;
 mod signal;
 mod strokes;
 mod theme;
+mod tools;
 
 use eframe::egui;
 

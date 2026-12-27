@@ -10,15 +10,16 @@ pub enum Format {
     Svg,
     Hpgl,
     Gcode,
+    Mural,
 }
 
 impl Format {
-    pub const ALL: [Self; 3] = [Self::Svg, Self::Hpgl, Self::Gcode];
+    pub const ALL: [Self; 4] = [Self::Svg, Self::Hpgl, Self::Gcode, Self::Mural];
     pub fn label(self) -> &'static str {
-        ["SVG", "HPGL", "G-code"][self as usize]
+        ["SVG", "HPGL", "G-code", "Mural"][self as usize]
     }
     pub fn ext(self) -> &'static str {
-        ["svg", "plt", "gcode"][self as usize]
+        ["svg", "plt", "gcode", "mural"][self as usize]
     }
 }
 
@@ -29,11 +30,13 @@ pub struct Settings {
     pub draw_speed: u32,
     pub pen_up_angle: u32,
     pub pen_down_angle: u32,
+    /// Between the two pins that a wall plotter hangs from.
+    pub pin_distance: f64,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { stroke_width: 0.3, travel_speed: 3000, draw_speed: 1000, pen_up_angle: 0, pen_down_angle: 90 }
+        Self { stroke_width: 0.3, travel_speed: 3000, draw_speed: 1000, pen_up_angle: 0, pen_down_angle: 90, pin_distance: 1025.0 }
     }
 }
 
@@ -135,7 +138,46 @@ pub fn gcode(layer: &Layer, s: &Settings) -> String {
     o
 }
 
-/// Write every visible layer. SVG holds them all in one file; HPGL and G-code get
+/// Where a wall plotter starts, below the pins; the middle of the page goes here.
+const MURAL_HOME_MM: f64 = 350.0;
+
+/// How wide it can draw.
+pub fn mural_width(s: &Settings) -> f64 {
+    s.pin_distance * 0.6
+}
+
+fn on_wall(canvas: &Canvas, s: &Settings) -> impl Fn(&[f64; 2]) -> [f64; 2] {
+    let (dx, dy) = ((mural_width(s) - canvas.width_mm) / 2.0, MURAL_HOME_MM - canvas.height_mm / 2.0);
+    move |p| [p[0] + dx, p[1] + dy]
+}
+
+/// What is wrong if the drawing doesn't fit on the wall.
+pub fn mural_trouble(project: &Project, s: &Settings) -> Option<String> {
+    let place = on_wall(&project.canvas, s);
+    let width = mural_width(s);
+    let layers = project.layers.iter().filter(|l| l.visible);
+    let outside = layers.flat_map(|l| l.paths.iter().filter(|p| p.len() > 1).flatten()).map(place).filter(|[x, y]| *x < 0.0 || *x > width || *y < 0.0).count();
+    (outside > 0).then(|| format!("{outside} points are out of the plotter's reach. It draws up to {width:.0} mm wide and {:.0} mm high; use smaller paper or move the pins apart.", 2.0 * MURAL_HOME_MM))
+}
+
+pub fn mural(layer: &Layer, canvas: &Canvas, s: &Settings) -> String {
+    let place = on_wall(canvas, s);
+    let (mut at, mut run) = ([mural_width(s) / 2.0, MURAL_HOME_MM], 0.0);
+    let mut o = String::new();
+    for p in layer.paths.iter().filter(|p| p.len() >= 2) {
+        for (i, q) in p.iter().map(&place).enumerate() {
+            if i < 2 {
+                let _ = writeln!(o, "p{i}");
+            }
+            run += ((q[0] - at[0]).powi(2) + (q[1] - at[1]).powi(2)).sqrt();
+            at = q;
+            let _ = writeln!(o, "{:.1} {:.1}", q[0], q[1]);
+        }
+    }
+    format!("d{run:.1}\nh{:.1}\n{o}p0\n", canvas.height_mm)
+}
+
+/// Write every visible layer. SVG holds them all in one file; the others get
 /// one file per layer (so pens can be swapped) unless there is only one.
 pub fn export(project: &Project, format: Format, path: &Path, s: &Settings) -> Result<Vec<PathBuf>, String> {
     let layers: Vec<&Layer> = project.layers.iter().filter(|l| l.visible && !l.paths.is_empty()).collect();
@@ -159,7 +201,11 @@ pub fn export(project: &Project, format: Format, path: &Path, s: &Settings) -> R
                 1 => path.to_path_buf(),
                 _ => path.with_file_name(format!("{stem}_{:02}_{}.{}", i + 1, file_stem(&l.name), format.ext())),
             };
-            let body = if format == Format::Hpgl { hpgl(l, &project.canvas, i + 1) } else { gcode(l, s) };
+            let body = match format {
+                Format::Hpgl => hpgl(l, &project.canvas, i + 1),
+                Format::Mural => mural(l, &project.canvas, s),
+                _ => gcode(l, s),
+            };
             write(target, body)
         })
         .collect()
@@ -189,6 +235,18 @@ mod tests {
             g,
             "G90\nG21\nG28\nM3 S0\nG0 X0.000 Y0.000 F3000\nM3 S90\nG1 X10.000 Y20.000 F1000\nG1 X11.000 Y21.000 F1000\nM3 S0\nG28\nM5\n"
         );
+    }
+
+    #[test]
+    fn mural_hangs_the_page_in_the_middle() {
+        let mut p = Project::default();
+        p.layers = vec![layer()];
+        let s = Settings::default();
+        // A4 between pins 1025 mm apart: 615 mm wide.
+        assert_eq!(mural(&p.layers[0], &p.canvas, &s), "d205.6\nh297.0\np0\n202.5 201.5\np1\n212.5 221.5\n213.5 222.5\np0\n");
+        assert!(mural_trouble(&p, &s).is_none());
+        p.canvas = Canvas::from_preset("A1", 10.0).unwrap();
+        assert!(mural_trouble(&p, &s).unwrap().starts_with("3 points"));
     }
 
     #[test]

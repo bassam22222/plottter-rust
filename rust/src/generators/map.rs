@@ -12,6 +12,7 @@ use crate::font::{self, stroke_font};
 use crate::model::{Canvas, Layer, Point, Polyline};
 use crate::optimize;
 use crate::osm::{self, CREDIT, Data, Feature, Request, within};
+use crate::tools::{Join, beside};
 
 /// Handed over for the run only: where the map was moved to.
 pub const VIEW: &str = "_map_view";
@@ -170,7 +171,7 @@ pub fn layers(ctx: &Ctx) -> Result<Vec<Layer>, String> {
         if *kind == "roads_major" {
             let extra = ctx.int("major_road_strokes", 1).clamp(1, 20) - 1;
             let sides = (1..=extra / 2).chain((1..=extra - extra / 2).map(|k| -k));
-            let copies: Vec<Polyline> = sides.collect::<Vec<_>>().into_iter().flat_map(|k| paths.par_iter().flat_map_iter(move |l| beside(l, 0.5 * k as f64)).collect::<Vec<_>>()).collect();
+            let copies: Vec<Polyline> = sides.collect::<Vec<_>>().into_iter().flat_map(|k| paths.par_iter().flat_map_iter(move |l| beside(l, 0.5 * k as f64, Join::Round)).collect::<Vec<_>>()).collect();
             paths.extend(copies);
         }
         add(name, colour, paths);
@@ -300,72 +301,6 @@ fn hatch(rings: &[Polyline], angle: f64, spacing: f64) -> Vec<Polyline> {
         hits.sort_by(f64::total_cmp);
         out.extend(hits.chunks_exact(2).map(|l| l.iter().map(|u| [middle[0] + u * c - v * s, middle[1] + u * s + v * c]).collect::<Polyline>()));
     }
-    out
-}
-
-/// A line that runs `by` mm beside another; left of it (seen with y up) when positive.
-fn beside(line: &[Point], by: f64) -> Vec<Polyline> {
-    let closed = line.len() > 3 && line[0] == line[line.len() - 1];
-    let sides: Vec<[Point; 2]> = line.windows(2).map(|w| [w[0], w[1]]).filter(|w| w[0] != w[1]).collect();
-    let normal = |s: &[Point; 2]| {
-        let (dx, dy) = (s[1][0] - s[0][0], s[1][1] - s[0][1]);
-        let l = dx.hypot(dy);
-        [-dy / l * by, dx / l * by]
-    };
-    let mut raw: Polyline = Vec::new();
-    for (i, s) in sides.iter().enumerate() {
-        let n = normal(s);
-        raw.extend(s.map(|p| [p[0] + n[0], p[1] + n[1]]));
-        let Some(next) = sides.get(i + 1).or(sides.first().filter(|_| closed)) else { break };
-        // Around the outside of a bend.
-        let m = normal(next);
-        let bend = (n[0] * m[1] - n[1] * m[0]).atan2(n[0] * m[0] + n[1] * m[1]);
-        if bend * by < 0.0 {
-            let steps = (bend.abs() / 0.2).ceil() as usize;
-            raw.extend((1..steps).map(|k| {
-                let (sin, cos) = (bend * k as f64 / steps as f64).sin_cos();
-                [s[1][0] + n[0] * cos - n[1] * sin, s[1][1] + n[0] * sin + n[1] * cos]
-            }));
-        }
-    }
-    if closed && !raw.is_empty() {
-        raw.push(raw[0]);
-    }
-    // Inside a bend the line crosses itself; what lies too close to the first line goes.
-    let near = |p: Point| sides.iter().any(|[a, b]| {
-        let d = [b[0] - a[0], b[1] - a[1]];
-        let t = (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1])).clamp(0.0, 1.0);
-        (p[0] - a[0] - t * d[0]).hypot(p[1] - a[1] - t * d[1]) < by.abs() - 1e-3 - by.abs() * 0.006
-    });
-    let mut out: Vec<Polyline> = vec![Vec::new()];
-    for i in 1..raw.len() {
-        let (a, b) = (raw[i - 1], raw[i]);
-        let d = [b[0] - a[0], b[1] - a[1]];
-        let mut cuts = vec![0.0, 1.0];
-        for w in raw.windows(2) {
-            let e = [w[1][0] - w[0][0], w[1][1] - w[0][1]];
-            let cross = d[0] * e[1] - d[1] * e[0];
-            let f = [w[0][0] - a[0], w[0][1] - a[1]];
-            let (t, u) = ((f[0] * e[1] - f[1] * e[0]) / cross, (f[0] * d[1] - f[1] * d[0]) / cross);
-            if t > 0.0 && t < 1.0 && (0.0..=1.0).contains(&u) {
-                cuts.push(t);
-            }
-        }
-        cuts.sort_by(f64::total_cmp);
-        for c in cuts.windows(2) {
-            let at = |t: f64| [a[0] + t * d[0], a[1] + t * d[1]];
-            let (p, q) = (at(c[0]), at(c[1]));
-            if near(at((c[0] + c[1]) / 2.0)) {
-                continue;
-            }
-            let line = out.last_mut().unwrap();
-            if line.last().is_none_or(|e| (e[0] - p[0]).hypot(e[1] - p[1]) > 1e-6) {
-                out.push(vec![p]);
-            }
-            out.last_mut().unwrap().push(q);
-        }
-    }
-    out.retain(|l| l.len() > 1);
     out
 }
 
@@ -536,7 +471,7 @@ mod tests {
     fn a_line_beside_keeps_its_distance() {
         let bend = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]];
         for by in [1.0, -1.0] {
-            let l = beside(&bend, by);
+            let l = beside(&bend, by, Join::Round);
             assert_eq!(l.len(), 1, "{l:?}");
             let straight = length(&l[0]);
             // Shorter by two inside the bend; a quarter circle longer outside.

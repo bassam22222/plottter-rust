@@ -10,7 +10,7 @@ use serde_json::Value;
 use crate::export::{Format, Settings, export};
 use crate::generators::{CATALOGUE, Ctx, Values, find, scene3d, turtletoy};
 use crate::model::{Canvas, Layer, Project};
-use crate::{optimize, raster::Colour, separate};
+use crate::{optimize, raster::Colour, separate, tools};
 
 const HELP: &str = "\
 Plottter - vector art for pen plotters
@@ -33,17 +33,45 @@ Options:
   --paper SIZE         A4 (default), A3, A2, A1, A0, Letter, Legal
   --margin MM          page margin (default 10)
   --output FILE        a .plottter name saves an editable project
-  --format FMT         svg (default), hpgl, gcode
+  --format FMT         svg (default), hpgl, gcode, mural
+  --pin-distance MM    between the pins of a mural plotter (default 1025)
   --layer-color HEX    pen colour (default #000000)
   --stroke-width MM    SVG stroke width (default 0.3)
   --no-registration-marks
+  --tool NAME[,setting=value...]
+                       rework the lines (repeatable, in this order): Merge, Weld,
+                       Remove short, Smooth, Offset, Taper, Dots, Several strokes, Broad nib
   --clip               cut off everything outside the page margins
   --optimize           shorten pen-up travel before exporting";
+
+/// "Offset,distance_mm=1,sides=Both"
+fn parse_tool(text: &str) -> Result<(&'static tools::Tool, Values), String> {
+    let mut parts = text.split(',');
+    let name = parts.next().unwrap_or_default().trim();
+    let tool = tools::find(name).ok_or(format!("Unknown tool '{name}'"))?;
+    let mut values = tool.defaults();
+    for part in parts {
+        let (k, v) = part.split_once('=').map(|(k, v)| (k.trim(), v.trim())).ok_or(format!("Expected setting=value, got '{part}'"))?;
+        let p = tool.params.iter().find(|p| p.name == k).ok_or_else(|| {
+            let all: Vec<_> = tool.params.iter().map(|p| p.name.as_str()).collect();
+            format!("{} has no setting '{k}'. It has: {}", tool.name, all.join(", "))
+        })?;
+        let value = match p.kind.as_str() {
+            "BoolParam" => v.parse::<bool>().ok().map(Value::from),
+            "ChoiceParam" => p.choices.iter().find(|c| c.eq_ignore_ascii_case(v)).map(|c| c.as_str().into()),
+            _ => v.parse::<f64>().ok().filter(|n| (p.min..=p.max).contains(n)).map(Value::from),
+        };
+        let allowed = || if p.choices.is_empty() { format!("{} to {}", p.min, p.max) } else { p.choices.join(", ") };
+        values.insert(k.into(), value.ok_or_else(|| format!("'{v}' is not possible for {k} ({})", allowed()))?);
+    }
+    Ok((tool, values))
+}
 
 pub fn run(args: &[String]) -> Result<(), String> {
     let mut it = args.iter();
     let (mut name, mut preset, mut output, mut image) = (None, None, None, None);
     let (mut paper, mut margin, mut format, mut color) = ("A4".to_string(), 10.0, Format::Svg, "#000000".to_string());
+    let mut reworks = Vec::new();
     let (mut separation, mut colors) = (None, 3);
     let (mut params, mut marks, mut clip, mut shorten, mut settings) = (Vec::new(), true, false, false, Settings::default());
     while let Some(a) = it.next() {
@@ -77,6 +105,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
             "--layer-color" => color = val()?,
             "--stroke-width" => settings.stroke_width = val()?.parse().map_err(|_| "--stroke-width must be a number")?,
             "--no-registration-marks" => marks = false,
+            "--pin-distance" => {
+                let d = val()?.parse().ok().filter(|d| (100.0..=5000.0).contains(d));
+                settings.pin_distance = d.ok_or("--pin-distance must be a number from 100 to 5000")?;
+            }
+            "--tool" => reworks.push(parse_tool(&val()?)?),
             "--clip" => clip = true,
             "--optimize" => shorten = true,
             "-f" | "--format" => {
@@ -84,6 +117,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                     "svg" => Format::Svg,
                     "hpgl" => Format::Hpgl,
                     "gcode" => Format::Gcode,
+                    "mural" => Format::Mural,
                     o => return Err(format!("Unknown format '{o}'")),
                 }
             }
@@ -159,6 +193,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if !note.is_empty() {
         eprintln!("{note}");
     }
+    for (tool, values) in &reworks {
+        let t = Instant::now();
+        layers.iter_mut().for_each(|l| l.paths = Arc::new(tool.run(&l.paths, values)));
+        println!("{}: {} paths in {:.3}s", tool.name, count(&layers), t.elapsed().as_secs_f64());
+    }
     if clip {
         layers.iter_mut().for_each(|l| l.paths = Arc::new(optimize::clip(&l.paths, canvas.drawing_area())));
         println!("Clipped to the margins: {} paths", count(&layers));
@@ -180,6 +219,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
         project.save(Path::new(&output))?;
         println!("Wrote {output}");
         return Ok(());
+    }
+    if let Some(trouble) = crate::export::mural_trouble(&project, &settings).filter(|_| format == Format::Mural) {
+        eprintln!("Warning: {trouble}");
     }
     for f in export(&project, format, Path::new(&output), &settings)? {
         println!("Wrote {}", f.display());

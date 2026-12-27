@@ -86,7 +86,12 @@ Differences from the Python app:
 - Mask: lines are cut exactly at the edge; the original drops or keeps whole stretches between two points, so a long
   straight line can cross a mask uncut. The brush marks the whole circle it shows and has no hardness, which made the
   original's mark far smaller. Grow and shrink keep round corners round. Only saved masks are stored in the project.
-- Not ported: AI masks and AI separation, direct AxiDraw control, Mural export, plugins and some processing tools.
+- Tools: they show their work on the page while you change settings. Merge joins lines at either end; the original's menu
+  only looks from the end of a line. Offset draws the edge of a line once: for lines that cross themselves the original
+  draws much more, and for closed shapes "left" gives both sides. Left and right are as seen on the page (the original has
+  them the other way round). Taper also works on straight lines. On the command line: `--tool "Offset,distance_mm=1"`.
+- Mural export writes the same files. It says so in the window when the drawing is out of the plotter's reach.
+- Not ported: AI features, direct AxiDraw control and plugins.
 
 Projects, pictures, models and sounds from others are treated as untrusted: `src/hostile.rs` feeds the app damaged and
 malicious ones (`ROUNDS=3000 cargo test --release hostile` for more of them). Sketches run in QuickJS without access to
