@@ -3,7 +3,6 @@
 use std::f64::consts::{PI, TAU};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
-use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
@@ -52,7 +51,7 @@ pub fn load(path: &Path, start: f64, seconds: f64) -> Result<Arc<Sound>, String>
 fn decode(path: &Path, start: f64, seconds: f64) -> Result<Sound, String> {
     let mut file = std::ffi::OsString::from("file:");
     file.push(path);
-    let out = Command::new("ffmpeg")
+    let out = crate::model::program("ffmpeg")
         .args(["-v", "error", "-nostdin", "-i"])
         .arg(file)
         .args(["-vn", "-t", &(start + seconds + 1.0).to_string(), "-c:a", "pcm_f32le", "-f", "wav", "-"])

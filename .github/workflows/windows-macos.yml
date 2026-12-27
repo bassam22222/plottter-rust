@@ -1,0 +1,110 @@
+name: Windows and macOS
+
+# Started by hand: builds, tests and packages the Rust version.
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  RUST: "1.97.0"
+
+defaults:
+  run:
+    shell: bash
+    working-directory: rust
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - run: git config --global core.autocrlf false
+        working-directory: .
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install $RUST --profile minimal && rustup default $RUST
+      - run: cargo test --release --locked
+      - run: cargo build --release --locked
+        env:
+          # So that nobody needs the Visual C++ runtime.
+          RUSTFLAGS: -C target-feature=+crt-static
+      - name: Package
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          cd packaging/windows
+          mkdir -p files/licences
+          cp ../../target/release/plottter.exe files/
+          cp ../../LICENSE files/LICENSE.txt
+          cp ../../assets/fonts/OFL*.txt ../../assets/fonts/SOURCES.md files/licences/
+          (cd ../.. && python tools/licences.py x86_64-pc-windows-msvc packaging/windows/files/licences/THIRD-PARTY-LICENSES.txt)
+          "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" //Q "//DVersion=$version" plottter.iss
+          mv files "plottter-$version-windows-x86_64"
+          7z a -bso0 "plottter-$version-windows-x86_64.zip" "plottter-$version-windows-x86_64"
+      - name: Install it and try it
+        shell: pwsh
+        run: |
+          $setup = (Get-Item packaging/windows/*-setup.exe).FullName
+          Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/TASKS=desktopicon' -Wait
+          $app = "$env:LOCALAPPDATA\Programs\Plottter\plottter.exe"
+          Get-Item $app, "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Plottter.lnk" | Format-Table FullName, Length
+          & $app -g "Penrose Tiling" --tool Weld -o "$env:TEMP\a.svg" | Out-Host
+          if (-not (Test-Path "$env:TEMP\a.svg")) { throw "nothing was drawn" }
+          & $app -g "Parametric Curves" -o "$env:TEMP\a.plottter" | Out-Host
+          $p = Start-Process $app -ArgumentList "$env:TEMP\a.plottter" -PassThru -RedirectStandardError "$env:TEMP\err.txt"
+          Start-Sleep 12
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $img = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($img).CopyFromScreen(0, 0, 0, 0, $img.Size)
+          $img.Save("$PWD\packaging\windows\screen.png")
+          "window open: $(-not $p.HasExited)"
+          Get-Content "$env:TEMP\err.txt"
+          if (-not $p.HasExited) { $p.Kill() }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows
+          path: |
+            rust/packaging/windows/*-setup.exe
+            rust/packaging/windows/*.zip
+            rust/packaging/windows/screen.png
+
+  macos:
+    runs-on: macos-14
+    timeout-minutes: 60
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install $RUST --profile minimal --target x86_64-apple-darwin && rustup default $RUST
+      - run: cargo test --release --locked
+      - run: cargo build --release --locked && cargo build --release --locked --target x86_64-apple-darwin
+      - name: Package
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          mkdir out
+          # One program for Intel and Apple chips.
+          lipo -create -output out/plottter target/release/plottter target/x86_64-apple-darwin/release/plottter
+          python3 tools/licences.py aarch64-apple-darwin out/THIRD-PARTY-LICENSES.txt
+          packaging/macos/build-dmg.sh out/plottter out/THIRD-PARTY-LICENSES.txt "out/plottter-$version-macos.dmg"
+      - name: Open it and try it
+        run: |
+          hdiutil attach -quiet -mountpoint /tmp/disk out/*.dmg
+          cp -R /tmp/disk/Plottter.app /Applications/
+          app=/Applications/Plottter.app
+          codesign --verify --verbose $app
+          lipo -archs $app/Contents/MacOS/plottter
+          $app/Contents/MacOS/plottter -g "Penrose Tiling" --tool Weld -o /tmp/a.svg
+          open $app
+          sleep 12
+          pgrep -l plottter && echo "window open"
+          screencapture -x out/screen.png || true
+          pkill plottter || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos
+          path: |
+            rust/out/*.dmg
+            rust/out/screen.png

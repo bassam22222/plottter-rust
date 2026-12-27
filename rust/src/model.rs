@@ -28,6 +28,18 @@ const MAX_BYTES: u64 = 1 << 30;
 /// Ten times the longest paper there is a preset for.
 const MAX_PAGE_MM: f64 = 12_000.0;
 
+/// Run another program, without a console window popping up on Windows.
+pub fn program(name: &str) -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut c = std::process::Command::new(name);
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::os::windows::process::CommandExt::creation_flags(&mut c, CREATE_NO_WINDOW);
+    }
+    c
+}
+
 /// Open a file to read. Devices and pipes never end, so a path in a project must not lead to one.
 pub fn open_file(path: &Path) -> Result<std::fs::File, String> {
     if path.metadata().map_err(|e| e.to_string())?.is_file() {

@@ -28,8 +28,20 @@ mod tools;
 
 use eframe::egui;
 
+/// The Windows program has no console of its own; write to the one it was started from.
+#[cfg(windows)]
+fn use_console() {
+    unsafe extern "system" {
+        fn AttachConsole(process: u32) -> i32;
+    }
+    // SAFETY: a plain system call; it fails harmlessly if there is no console.
+    unsafe { AttachConsole(u32::MAX) };
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(windows)]
+    use_console();
     let result = match args.first() {
         Some(a) if a.starts_with('-') => cli::run(&args),
         file => {

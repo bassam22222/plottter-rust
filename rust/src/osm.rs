@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -11,7 +11,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::model::Point;
+use crate::model::{Point, program};
 
 /// Latitude and longitude everywhere in this file.
 type Ring = Vec<Point>;
@@ -245,7 +245,7 @@ fn overpass(query: &str, cancel: &AtomicBool) -> Result<Value, String> {
 
 /// Run `curl`: HTTP status and body. It comes with every system this app runs on.
 fn curl(args: &[&str], input: &str, cancel: &AtomicBool) -> Result<(u16, Vec<u8>), String> {
-    let mut child = Command::new("curl")
+    let mut child = program("curl")
         .args(["--silent", "--show-error", "--location", "--proto", "=https", "--user-agent", "Plottter (pen-plotter map art)", "--write-out", "\n%{http_code}"])
         .args(args)
         .stdin(Stdio::piped())
