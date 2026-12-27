@@ -2,6 +2,11 @@
 name = "plottter"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.95"
+description = "Vector art for pen plotters"
+license = "MIT"
+repository = "https://github.com/bassam22222/plottter-rust"
+publish = false
 
 [dependencies]
 eframe = { version = "0.38", default-features = false, features = ["glow", "x11", "wayland", "default_fonts", "accesskit"] }

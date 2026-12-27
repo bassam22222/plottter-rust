@@ -1,13 +1,22 @@
 # Plottter in Rust
 
-A native rewrite of the Python app in the parent folder. It opens and saves the same
-`.plottter` projects.
+A native rewrite of [Plottter](https://github.com/pywkt/plottter) by pywkt, which makes vector art for pen plotters. It opens
+and saves the same `.plottter` projects as the Python app in the parent folder.
+
+![The app with a picture split into four pens and a mask painted over it](docs/screenshot.png)
+
+You need [Rust](https://rustup.rs) 1.95 or newer and a C compiler. Maps also need `curl`, and sound files other than WAV need
+`ffmpeg`.
 
 ```bash
 cargo run --release                 # open the app
 cargo run --release -- --help       # command line
 cargo test --release
 ```
+
+Developed and tested on Linux. It should build on Windows and macOS, but nobody has tried yet. Files have been compared
+with the Python app's, not yet with a long run on a real plotter: check a drawing in the preview, and press Clip, before
+you plot it.
 
 Ported generators: Parametric Curves, Polar Curves, Modular Multiplication, Hatching,
 Flow Image, Line Integral Convolution, Circular Scribble, Mosaic Hatching, Sketch,
@@ -84,3 +93,16 @@ malicious ones (`ROUNDS=3000 cargo test --release hostile` for more of them). Sk
 files or the network, with limits on time and memory.
 
 Where the bundled fonts come from, and their licences: `assets/fonts/SOURCES.md`.
+
+## Contributing
+
+Changes are welcome. Fork the repository, make a branch, and open a pull request.
+
+- `src/generators/` has one file per generator; `src/generators.rs` lists them. `src/app.rs` is the interface.
+- Run `cargo test --release` before you send a change. Every preset of every generator is drawn there.
+- Good places to start: what is listed above as not ported, trying the app on Windows or macOS, and plotting with it.
+
+## Licence
+
+[MIT](LICENSE). The original app states the same licence in its README. The fonts have licences of their own, listed in
+[`assets/fonts/SOURCES.md`](assets/fonts/SOURCES.md).

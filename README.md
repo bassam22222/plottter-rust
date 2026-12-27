@@ -2,6 +2,9 @@
 
 # Plottter
 
+> **This fork adds a native Rust version in [`rust/`](rust/README.md)**: faster, with Arabic text, and it opens the same
+> projects. Everything else here is the original Python app by [pywkt](https://github.com/pywkt/plottter), described below.
+
 A free, open-source desktop application for generating pen-plotter-ready vector art from mathematical equations, generative algorithms, and raster images. Produces multi-layer output in SVG, HPGL, G-code, and Mural formats for any pen plotter.
 
 ## Features
