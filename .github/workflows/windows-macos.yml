@@ -56,6 +56,7 @@ jobs:
           Invoke-WebRequest https://github.com/pal1000/mesa-dist-win/releases/download/26.3.3/mesa3d-26.3.3-release-msvc.7z -OutFile $mesa
           if ((Get-FileHash $mesa).Hash -ne "13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c") { throw "not the expected Mesa" }
           7z e -bso0 $mesa "-o$(Split-Path $app)" x64\opengl32.dll x64\libgallium_wgl.dll
+          $env:GALLIUM_DRIVER = "llvmpipe"
           $p = Start-Process $app -ArgumentList "$env:TEMP\a.plottter" -PassThru -RedirectStandardError "$env:TEMP\err.txt"
           # Drawing in software takes its time.
           foreach ($i in 1..20) { Start-Sleep 2; $p.Refresh(); if ($p.HasExited -or $p.MainWindowTitle) { break } }
@@ -82,7 +83,7 @@ jobs:
             rust/packaging/windows/screen.png
 
   macos:
-    runs-on: macos-15-intel
+    runs-on: macos-latest
     timeout-minutes: 60
     env:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
