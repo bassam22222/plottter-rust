@@ -1,7 +1,12 @@
 name: Windows and macOS
 
 # Started by hand: builds, tests and packages the Rust version.
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      system:
+        type: choice
+        options: [both, windows, macos]
 
 permissions:
   contents: read
@@ -17,6 +22,7 @@ defaults:
 
 jobs:
   windows:
+    if: inputs.system != 'macos'
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
@@ -83,7 +89,13 @@ jobs:
             rust/packaging/windows/screen.png
 
   macos:
-    runs-on: macos-latest
+    if: inputs.system != 'windows'
+    strategy:
+      fail-fast: false
+      matrix:
+        # Macs are often all taken; whichever is free makes the same program for both kinds of chip.
+        machine: [macos-15, macos-15-intel, macos-26, macos-26-intel]
+    runs-on: ${{ matrix.machine }}
     timeout-minutes: 60
     env:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
@@ -116,7 +128,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: macos
+          name: ${{ matrix.machine }}
           path: |
             rust/out/*.dmg
             rust/out/screen.png
