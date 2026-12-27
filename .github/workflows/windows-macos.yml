@@ -57,7 +57,9 @@ jobs:
           if ((Get-FileHash $mesa).Hash -ne "13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c") { throw "not the expected Mesa" }
           7z e -bso0 $mesa "-o$(Split-Path $app)" x64\opengl32.dll x64\libgallium_wgl.dll
           $p = Start-Process $app -ArgumentList "$env:TEMP\a.plottter" -PassThru -RedirectStandardError "$env:TEMP\err.txt"
-          Start-Sleep 12
+          # Drawing in software takes its time.
+          foreach ($i in 1..20) { Start-Sleep 2; $p.Refresh(); if ($p.HasExited -or $p.MainWindowTitle) { break } }
+          Start-Sleep 6
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
           $img = New-Object System.Drawing.Bitmap $b.Width, $b.Height
@@ -65,7 +67,9 @@ jobs:
           $img.Save("$PWD\packaging\windows\screen.png")
           Get-Content "$env:TEMP\err.txt"
           $p.Refresh()
-          "window: $($p.MainWindowTitle)"
+          "window: '$($p.MainWindowTitle)', stopped: $($p.HasExited), code: $($p.ExitCode)"
+          Get-ChildItem (Split-Path $app) | Format-Table Name, Length
+          Get-WinEvent -LogName Application -MaxEvents 20 | Where-Object Message -match plottter | Format-List Message
           if ($p.HasExited -or $p.MainWindowTitle -notmatch " - Plottter") { throw "the window did not open" }
           $p.Kill()
       - uses: actions/upload-artifact@v7
@@ -78,21 +82,21 @@ jobs:
             rust/packaging/windows/screen.png
 
   macos:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 60
     env:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
     steps:
       - uses: actions/checkout@v7
-      - run: rustup toolchain install $RUST --profile minimal --target x86_64-apple-darwin && rustup default $RUST
+      - run: rustup toolchain install $RUST --profile minimal --target x86_64-apple-darwin --target aarch64-apple-darwin && rustup default $RUST
       - run: cargo test --release --locked
-      - run: cargo build --release --locked && cargo build --release --locked --target x86_64-apple-darwin
+      - run: cargo build --release --locked --target x86_64-apple-darwin --target aarch64-apple-darwin
       - name: Package
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           mkdir out
           # One program for Intel and Apple chips.
-          lipo -create -output out/plottter target/release/plottter target/x86_64-apple-darwin/release/plottter
+          lipo -create -output out/plottter target/{x86_64,aarch64}-apple-darwin/release/plottter
           python3 tools/licences.py aarch64-apple-darwin out/THIRD-PARTY-LICENSES.txt
           packaging/macos/build-dmg.sh out/plottter out/THIRD-PARTY-LICENSES.txt "out/plottter-$version-macos.dmg"
       - name: Open it and try it
